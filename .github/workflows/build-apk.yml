@@ -1,0 +1,230 @@
+name: Build LH Multi APK
+
+on:
+  workflow_dispatch:
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Tulis proyek dan build
+        run: |
+          mkdir -p proyek/app/src/main/java/shop/cains/lhmulti proyek/app/src/main/assets
+          cp android/MainActivity.java proyek/app/src/main/java/shop/cains/lhmulti/
+          cd proyek
+
+          cat > settings.gradle <<'EOF'
+          pluginManagement {
+              repositories { google(); mavenCentral(); gradlePluginPortal() }
+          }
+          dependencyResolutionManagement {
+              repositories { google(); mavenCentral() }
+          }
+          rootProject.name = 'lhmulti'
+          include ':app'
+          EOF
+
+          cat > gradle.properties <<'EOF'
+          android.useAndroidX=true
+          org.gradle.jvmargs=-Xmx2g
+          EOF
+
+          cat > build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application' version '8.7.3' apply false
+          }
+          EOF
+
+          cat > app/build.gradle <<'EOF'
+          plugins { id 'com.android.application' }
+
+          android {
+              namespace 'shop.cains.lhmulti'
+              compileSdk 35
+              defaultConfig {
+                  applicationId 'shop.cains.lhmulti'
+                  minSdk 26
+                  targetSdk 34
+                  versionCode 2
+                  versionName '1.0'
+              }
+              // Kunci tetap: update APK menimpa yang lama, login tidak hilang
+              signingConfigs {
+                  debug {
+                      storeFile file('../kunci.p12')
+                      storeType 'pkcs12'
+                      storePassword 'android'
+                      keyAlias 'lh'
+                      keyPassword 'android'
+                  }
+              }
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+          }
+
+          dependencies { implementation 'androidx.webkit:webkit:1.12.1' }
+          EOF
+
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET" />
+              <application
+                  android:label="LH Multi"
+                  android:theme="@android:style/Theme.Material.Light.NoActionBar">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:launchMode="singleTask"
+                      android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|density|uiMode">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+
+          base64 -d > kunci.p12 <<'EOF'
+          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
+          AggA
+          EOF
+
+          cat > app/src/main/assets/bot.js <<'EOF'
+          window.lhBot = {
+            fps: function (fps) {
+              window.__lhFps = fps;
+              if (window.__lhPasang) return;
+              window.__lhPasang = true;
+              const asli = window.requestAnimationFrame.bind(window);
+              const batal = window.cancelAnimationFrame.bind(window);
+              const peta = new Map();
+              let nomor = 0, slot = 0, jadwal = 0;
+              window.requestAnimationFrame = (cb) => {
+                if (!window.__lhFps) return asli(cb);
+                const id = 1000000000 + (++nomor);
+                const jeda = 1000 / window.__lhFps;
+                const kini = performance.now();
+                if (jadwal <= kini) { slot = Math.max(slot + jeda, kini); jadwal = slot; }
+                peta.set(id, setTimeout(() => {
+                  peta.set(id, asli((t) => { peta.delete(id); cb(t); }));
+                }, Math.max(0, jadwal - kini)));
+                return id;
+              };
+              window.cancelAnimationFrame = (id) => {
+                if (!peta.has(id)) return batal(id);
+                const h = peta.get(id);
+                clearTimeout(h); batal(h); peta.delete(id);
+              };
+            },
+            auto: function (nyala) {
+              const b = document.querySelector('button[data-tut="auto"]');
+              if (!b) return false;
+              const on = b.classList.contains('on') || b.classList.contains('lit');
+              if (on !== nyala) b.click();
+              return true;
+            },
+            hemat: function (nyala) {
+              if (!nyala && window.__lhTanpaPsv) {
+                window.__lhFps = window.__lhSimpanFps;
+                window.__lhTanpaPsv = false;
+                return true;
+              }
+              const aktif = !!document.querySelector('.psv:not(.leaving)');
+              if (aktif === nyala) return true;
+              if (nyala) {
+                const b = document.querySelector('[data-tut="sc-saver"], button.pt-saver, [aria-label="Power Saver"]');
+                if (!b) {
+                  // Tombol tidak ada di layar: turunkan frame saja
+                  window.__lhSimpanFps = window.__lhFps;
+                  window.__lhFps = 1;
+                  window.__lhTanpaPsv = true;
+                  return false;
+                }
+                b.click();
+                return true;
+              }
+              const tekan = (jenis) => window.dispatchEvent(
+                new KeyboardEvent(jenis, { code: 'Space', key: ' ', bubbles: true }));
+              tekan('keydown');
+              setTimeout(() => tekan('keyup'), 3000);
+              return true;
+            },
+            zoom: function (lebar) {
+              let m = document.querySelector('meta[name="viewport"]');
+              if (!m) {
+                m = document.createElement('meta');
+                m.name = 'viewport';
+                document.head.appendChild(m);
+              }
+              m.content = 'width=' + lebar;
+            }
+          };
+          EOF
+
+          cat ../quest.js >> app/src/main/assets/bot.js
+          gradle assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk ../LH-Multi.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LH-Multi-APK
+          path: LH-Multi.apk
+          
