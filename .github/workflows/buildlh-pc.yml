@@ -7,6 +7,8 @@ jobs:
   build:
     runs-on: windows-latest
     steps:
+      - uses: actions/checkout@v4
+
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -15,13 +17,14 @@ jobs:
         shell: bash
         run: |
           mkdir app
+          cp quest.js app/
           cd app
 
           cat > package.json <<'EOF'
           {
             "name": "lh-multi",
             "productName": "LH Multi",
-            "version": "1.2.0",
+            "version": "1.3.0",
             "description": "Lantern Hearth multi akun",
             "author": "Cain",
             "main": "main.js",
@@ -31,7 +34,7 @@ jobs:
             },
             "build": {
               "appId": "shop.cains.lhmulti",
-              "files": ["main.js", "bar.html"],
+              "files": ["main.js", "bar.html", "quest.js"],
               "win": { "target": "portable" },
               "portable": { "artifactName": "LH-Multi.exe" }
             }
@@ -99,94 +102,10 @@ jobs:
             })()`;
           }
 
-          // Auto quest: klik quest, terima, setor, dan lewati cerita
+          // Auto quest ada di file quest.js (di akar repo)
           function skripQuest(mode) {
-            return `(() => {
-              window.__lhMode = ${JSON.stringify(mode)};
-              if (window.__lhQuest) return;
-              window.__lhQuest = true;
-              let nama = '', tanda = '', klikTerakhir = 0, teksSkip = '';
-              const dikenal = new Set();
-              const satu = (q) => document.querySelector(q);
-              const semua = (q) => Array.from(document.querySelectorAll(q));
-              const teks = (el) => (el ? el.textContent.trim() : '');
-              const judul = (el) => teks(el.querySelector('.tq-title b') || el.querySelector('b'));
-              const lapor = (t) => { window.__lhStatus = t; };
-
-              function langkah() {
-                const mode = window.__lhMode;
-                if (!mode) { lapor(''); nama = ''; tanda = ''; return; }
-
-                // 1. Cerita dan cutscene
-                if (teksSkip) {
-                  const ya = semua('button').find((b) => teks(b) === teksSkip && !b.closest('.story-controls'));
-                  if (ya) { teksSkip = ''; ya.click(); return; }
-                }
-                const cerita = semua('.story-controls button').pop();
-                if (cerita) {
-                  if (!cerita.disabled) { teksSkip = teks(cerita); cerita.click(); }
-                  else lapor('pilih jawaban cerita sendiri');
-                  return;
-                }
-                const potong = satu('button.gcut-skip');
-                if (potong) { potong.click(); return; }
-
-                // 2. Jendela quest: terima atau setor
-                const jendela = satu('.lh-window.qw');
-                if (jendela) {
-                  const h = teks(jendela.querySelector('.qw-title h3'));
-                  const tombol = jendela.querySelector('.qw-actions .btn.primary');
-                  if (dikenal.has(h) && tombol && !tombol.disabled) tombol.click();
-                  else if (Date.now() - klikTerakhir < 90000) {
-                    const tutup = jendela.querySelector('button.esc');
-                    if (tutup) tutup.click();
-                  }
-                  return;
-                }
-
-                // 3. Obrolan NPC
-                if (satu('.dlg .dlg-choices')) {
-                  const pilihan = semua('.dlg-choices button');
-                  const bicara = pilihan.find((b) => (b.dataset.tut || '').startsWith('npc-talk'));
-                  if (bicara) { bicara.click(); return; }
-                  const quest = pilihan.find((b) => {
-                    const m = teks(b.querySelector('.mark'));
-                    return (m === '?' || m === '!') && dikenal.has(teks(b.querySelector('.label')));
-                  });
-                  if (quest) { quest.click(); return; }
-                  const pamit = satu('.dlg-choices button.bye');
-                  if (pamit && Date.now() - klikTerakhir < 90000) pamit.click();
-                  return;
-                }
-
-                // 4. Pilih quest di daftar layar
-                const lipat = semua('.quest-tracker .tq-fold, .quest-tracker .pt-fold')
-                  .find((b) => b.getAttribute('aria-expanded') === 'false');
-                if (lipat) { lipat.click(); return; }
-                let daftar = semua('.quest-tracker .tq-group.tq-' + mode + ' .tracked');
-                let tawaran = semua('.quest-tracker .tq-offer.tq-' + mode);
-                if (mode === 'main' && !daftar.length && !tawaran.length) {
-                  daftar = semua('.quest-tracker .tq-group.tq-hunt .tracked');
-                  tawaran = semua('.quest-tracker .tq-offer.tq-hunt');
-                }
-                daftar.concat(tawaran).forEach((el) => dikenal.add(judul(el)));
-                const target = daftar.find((el) => el.classList.contains('ready'))
-                  || daftar.find((el) => judul(el) === nama)
-                  || daftar[0] || tawaran[0];
-                if (!target) { lapor('quest ' + mode + ' tidak ada di layar'); return; }
-                nama = judul(target);
-                lapor(mode + ': ' + nama);
-                // Klik ulang hanya kalau progres berubah atau diam 60 detik
-                const baru = mode + '|' + target.className + '|' + target.textContent;
-                if (baru !== tanda || Date.now() - klikTerakhir > 60000) {
-                  tanda = baru;
-                  klikTerakhir = Date.now();
-                  target.click();
-                }
-              }
-
-              setInterval(() => { try { langkah(); } catch (e) { lapor('error: ' + e.message); } }, 1500);
-            })()`;
+            const isi = fs.readFileSync(path.join(__dirname, 'quest.js'), 'utf8');
+            return isi + ';window.lhSetQuest(' + JSON.stringify(mode) + ')';
           }
 
           // Mode hemat: pakai Power Saver bawaan game (layar game berhenti digambar)
@@ -438,4 +357,5 @@ jobs:
         with:
           name: LH-Multi
           path: app/dist/LH-Multi.exe
+          
           
