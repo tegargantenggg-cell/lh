@@ -1,4 +1,4 @@
-name: Build LH Multi PC
+name: Build LH Multi PC (VPS Optimized)
 
 on:
   workflow_dispatch:
@@ -21,8 +21,8 @@ jobs:
           {
             "name": "lh-multi",
             "productName": "LH Multi",
-            "version": "1.1.0",
-            "description": "Lantern Hearth multi akun + Auto Quest",
+            "version": "1.2.0",
+            "description": "Lantern Hearth multi akun + Auto Quest (VPS Optimized)",
             "author": "Cain",
             "main": "main.js",
             "devDependencies": {
@@ -33,7 +33,7 @@ jobs:
               "appId": "shop.cains.lhmulti",
               "files": ["main.js", "bar.html"],
               "win": { "target": "portable" },
-              "portable": { "artifactName": "LH-Multi.exe" }
+              "portable": { "artifactName": "LH-Multi-VPS.exe" }
             }
           }
           EOF
@@ -47,13 +47,19 @@ jobs:
           const TINGGI_BAR = 44;
           const MAKS = 8;
 
+          // Flag optimasi background & VPS Windows tanpa GPU fisik
           app.commandLine.appendSwitch('disable-renderer-backgrounding');
           app.commandLine.appendSwitch('disable-background-timer-throttling');
           app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
+          app.commandLine.appendSwitch('disable-gpu-vsync');
+          app.commandLine.appendSwitch('disable-smooth-scrolling');
+          app.commandLine.appendSwitch('ignore-gpu-blocklist');
+          app.commandLine.appendSwitch('enable-unsafe-swiftshader');
+          app.commandLine.appendSwitch('js-flags', '--max-old-space-size=512');
 
           let win, bar, fileCfg;
           const views = [];
-          let cfg = { jumlah: 2, fps: 20, zoom: 0.6, fokus: 0, mute: true };
+          let cfg = { jumlah: 5, fps: 10, zoom: 0.5, fokus: 0, mute: true, dpr: 0.5 };
           let timerAutoQuest = null;
           let autoQuestAktif = false;
 
@@ -61,16 +67,30 @@ jobs:
             try { fs.writeFileSync(fileCfg, JSON.stringify(cfg)); } catch (e) {}
           }
 
-          // Membatasi frame per detik supaya CPU VPS lebih ringan
-          function skripFps(fps) {
+          // Membatasi FPS + menurunkan resolusi internal canvas (devicePixelRatio)
+          function skripOptimasi(fps, dpr) {
             return `(() => {
               window.__lhFps = ${Number(fps)};
+              window.__lhDpr = ${Number(dpr)};
+
+              if (!window.__lhDprLocked) {
+                window.__lhDprLocked = true;
+                try {
+                  Object.defineProperty(window, 'devicePixelRatio', {
+                    get: () => window.__lhDpr || 0.5,
+                    configurable: true
+                  });
+                } catch (e) {}
+              }
+
               if (window.__lhPasang) return;
               window.__lhPasang = true;
+
               const asli = window.requestAnimationFrame.bind(window);
               const batal = window.cancelAnimationFrame.bind(window);
               const peta = new Map();
               let nomor = 0, slot = 0, jadwal = 0;
+
               window.requestAnimationFrame = (cb) => {
                 if (!window.__lhFps) return asli(cb);
                 const id = 1000000000 + (++nomor);
@@ -82,6 +102,7 @@ jobs:
                 }, Math.max(0, jadwal - kini)));
                 return id;
               };
+
               window.cancelAnimationFrame = (id) => {
                 if (!peta.has(id)) return batal(id);
                 const h = peta.get(id);
@@ -117,7 +138,7 @@ jobs:
                 }
               }
 
-              // 2. Cek jika sedang ada dialog NPC terbuka (Accept / Complete / Next / Continue / Turn In)
+              // 2. Cek jika sedang ada dialog NPC terbuka
               const dialogBtns = Array.from(document.querySelectorAll(
                 '.dialog button, .lh-window button, .panel button, .k2-panel button'
               ));
@@ -131,17 +152,14 @@ jobs:
                 return 'dialog:' + (aksiDialog.innerText || '').trim();
               }
 
-              // 3. Jika quest tracker sedang terlipat (folded), buka dulu agar Main + Side terlihat
+              // 3. Buka quest tracker jika sedang terlipat
               const foldBtn = document.querySelector('.quest-tracker .tq-fold[aria-expanded="false"]');
               if (foldBtn) {
                 foldBtn.click();
                 return 'unfold';
               }
 
-              // 4. Prioritas quest:
-              //    a) Quest aktif yang sudah SIAP LAPOR (.tracked.ready)
-              //    b) Quest baru untuk diambil (Main lalu Side)
-              //    c) Quest aktif yang belum selesai (Main lalu Side)
+              // 4. Prioritas quest: siap lapor -> quest baru (Main/Side) -> quest aktif (Main/Side)
               const target =
                 document.querySelector('.quest-tracker .tq-main .tracked.ready') ||
                 document.querySelector('.quest-tracker .tq-side .tracked.ready') ||
@@ -154,7 +172,7 @@ jobs:
 
               if (target) {
                 target.click();
-                return 'quest:' + (target.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 28);
+                return 'quest:' + (target.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 28);
               }
 
               return 'auto:' + autoStatus;
@@ -163,6 +181,15 @@ jobs:
 
           function jalankan(v, kode) {
             return v.webContents.executeJavaScript(kode, true).catch(() => false);
+          }
+
+          function terapkanFpsPerAkun() {
+            views.forEach((v, i) => {
+              const sedangFokus = cfg.fokus === i + 1;
+              // Jika mode fokus aktif: akun yang dilihat pakai FPS pilihan, sisanya 3 FPS (hemat CPU)
+              const targetFps = cfg.fokus ? (sedangFokus ? cfg.fps : 3) : cfg.fps;
+              jalankan(v, skripOptimasi(targetFps, cfg.dpr));
+            });
           }
 
           function mulaiLoopAutoQuest() {
@@ -182,13 +209,27 @@ jobs:
             const ses = session.fromPartition('persist:akun' + (i + 1));
             ses.setUserAgent(ses.getUserAgent().replace(/ (lh-multi|LH Multi|LHMulti|Electron)\/\S+/g, ''));
             const v = new WebContentsView({
-              webPreferences: { session: ses, backgroundThrottling: false }
+              webPreferences: {
+                session: ses,
+                backgroundThrottling: false,
+                spellcheck: false
+              }
             });
             const wc = v.webContents;
             wc.on('dom-ready', () => {
               wc.setZoomFactor(cfg.zoom);
               wc.setAudioMuted(cfg.mute);
-              jalankan(v, skripFps(cfg.fps));
+              // Matikan transisi/animasi CSS berat & pakai pixel rendering ringan
+              wc.insertCSS(`
+                *, *::before, *::after {
+                  transition-duration: 0.001s !important;
+                  animation-duration: 0.001s !important;
+                }
+                canvas { image-rendering: pixelated; }
+              `).catch(() => {});
+              const sedangFokus = cfg.fokus === i + 1;
+              const targetFps = cfg.fokus ? (sedangFokus ? cfg.fps : 3) : cfg.fps;
+              jalankan(v, skripOptimasi(targetFps, cfg.dpr));
             });
             wc.setWindowOpenHandler(() => ({
               action: 'allow',
@@ -239,6 +280,7 @@ jobs:
                 });
               }
             });
+            terapkanFpsPerAkun();
           }
 
           ipcMain.handle('cfg', () => cfg);
@@ -249,12 +291,13 @@ jobs:
             if (kunci === 'zoom') cfg.zoom = Number(nilai);
             if (kunci === 'fokus') cfg.fokus = Number(nilai);
             if (kunci === 'mute') cfg.mute = Boolean(nilai);
+            if (kunci === 'dpr') cfg.dpr = Number(nilai);
             aturJumlah();
             views.forEach((v) => {
               v.webContents.setZoomFactor(cfg.zoom);
               v.webContents.setAudioMuted(cfg.mute);
-              jalankan(v, skripFps(cfg.fps));
             });
+            terapkanFpsPerAkun();
             simpan();
           });
 
@@ -290,7 +333,7 @@ jobs:
             app.whenReady().then(() => {
               fileCfg = path.join(app.getPath('userData'), 'config.json');
               try { cfg = Object.assign(cfg, JSON.parse(fs.readFileSync(fileCfg, 'utf8'))); } catch (e) {}
-              win = new BaseWindow({ width: 1280, height: 760, title: 'LH Multi', backgroundColor: '#111111' });
+              win = new BaseWindow({ width: 1280, height: 760, title: 'LH Multi (VPS)', backgroundColor: '#111111' });
               bar = new WebContentsView({ webPreferences: { nodeIntegration: true, contextIsolation: false } });
               win.contentView.addChildView(bar);
               bar.webContents.loadFile(path.join(__dirname, 'bar.html'));
@@ -310,8 +353,8 @@ jobs:
           <meta charset="utf-8">
           <style>
             body { margin:0; height:44px; display:flex; align-items:center; gap:8px; padding:0 8px;
-                   background:#1b1b1f; color:#eee; font:12px Segoe UI, sans-serif; white-space:nowrap; overflow:hidden; }
-            select, button { background:#2c2c33; color:#eee; border:1px solid #555; border-radius:5px; padding:4px 8px; cursor:pointer; }
+                   background:#1b1b1f; color:#eee; font:12px Segoe UI, sans-serif; white-space:nowrap; overflow-x:auto; }
+            select, button { background:#2c2c33; color:#eee; border:1px solid #555; border-radius:5px; padding:4px 7px; cursor:pointer; }
             button.aktif { background:#2563eb; border-color:#60a5fa; color:#fff; font-weight:bold; }
           </style>
           </head>
@@ -319,8 +362,14 @@ jobs:
             <label>Akun <select id="jumlah"></select></label>
             <label>Lihat <select id="fokus"></select></label>
             <label>FPS <select id="fps">
-              <option value="10">10</option><option value="20">20</option>
+              <option value="5">5</option><option value="10">10</option>
+              <option value="15">15</option><option value="20">20</option>
               <option value="30">30</option><option value="0">Normal</option>
+            </select></label>
+            <label>Resolusi <select id="dpr">
+              <option value="0.5">0.5x (Ringan)</option>
+              <option value="0.75">0.75x</option>
+              <option value="1">1x (Normal)</option>
             </select></label>
             <label>Zoom <select id="zoom">
               <option value="0.5">50%</option><option value="0.6">60%</option>
@@ -347,10 +396,11 @@ jobs:
               $('jumlah').value = c.jumlah;
               isiFokus(c.jumlah, c.fokus);
               $('fps').value = c.fps;
+              $('dpr').value = c.dpr || 0.5;
               $('zoom').value = c.zoom;
               $('mute').checked = c.mute;
             });
-            ['jumlah', 'fokus', 'fps', 'zoom'].forEach((id) => {
+            ['jumlah', 'fokus', 'fps', 'dpr', 'zoom'].forEach((id) => {
               $(id).onchange = () => {
                 ipcRenderer.send('atur', id, $(id).value);
                 if (id === 'jumlah') isiFokus(Number($(id).value), Number($('fokus').value));
@@ -388,6 +438,5 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: LH-Multi
-          path: app/dist/LH-Multi.exe
-          
+          name: LH-Multi-VPS
+          path: app/dist/LH-Multi-VPS.exe
