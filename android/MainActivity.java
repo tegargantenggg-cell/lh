@@ -14,6 +14,7 @@ import android.view.View;
 import android.webkit.JavascriptInterface;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
@@ -41,7 +42,8 @@ public class MainActivity extends Activity {
     private FrameLayout area;
     private LinearLayout layar;
     private WebView dash;
-    private Button kembali;
+    private LinearLayout bilah;
+    private Button tombolQuest, tombolKerja;
     private String skrip;
     private boolean bisaProfil, diLatar;
     private int dilihat, fps;
@@ -81,16 +83,49 @@ public class MainActivity extends Activity {
         layar = new LinearLayout(this);
         layar.setOrientation(LinearLayout.VERTICAL);
         layar.setBackgroundColor(Color.BLACK);
-        kembali = new Button(this);
-        kembali.setText("‹ Dashboard");
+        // Bilah di atas layar game
+        bilah = new LinearLayout(this);
+        Button kembali = new Button(this);
+        kembali.setText("‹ Menu");
         kembali.setOnClickListener(v -> lihat(0));
+        tombolQuest = new Button(this);
+        tombolQuest.setOnClickListener(v -> {
+            String mode = simpan.getString("quest" + (dilihat - 1), "");
+            aturQuest(dilihat, mode.equals("") ? "main" : mode.equals("main") ? "side" : "");
+            susunData();
+        });
+        tombolKerja = new Button(this);
+        tombolKerja.setOnClickListener(v -> {
+            String k = simpan.getString("kerja" + dilihat, "");
+            aturKerja(dilihat, k.equals("") ? "nambang" : k.equals("nambang") ? "mancing" : "");
+            susunData();
+        });
+        Button jauh = new Button(this);
+        jauh.setText("−");
+        jauh.setOnClickListener(v -> geserZoom(150));
+        Button dekat = new Button(this);
+        dekat.setText("+");
+        dekat.setOnClickListener(v -> geserZoom(-150));
+        for (Button t : new Button[]{kembali, tombolQuest, tombolKerja, jauh, dekat}) {
+            t.setMinWidth(0);
+            t.setMinimumWidth(0);
+            t.setPadding(0, 0, 0, 0);
+        }
+        kembali.setAllCaps(false);
+        tombolQuest.setAllCaps(false);
+        tombolKerja.setAllCaps(false);
+        bilah.addView(kembali, new LinearLayout.LayoutParams(0, -2, 1));
+        bilah.addView(tombolQuest, new LinearLayout.LayoutParams(0, -2, 1));
+        bilah.addView(tombolKerja, new LinearLayout.LayoutParams(0, -2, 1));
+        bilah.addView(jauh, new LinearLayout.LayoutParams(0, -2, 0.5f));
+        bilah.addView(dekat, new LinearLayout.LayoutParams(0, -2, 0.5f));
         area = new FrameLayout(this);
         dash = new WebView(this);
         dash.getSettings().setJavaScriptEnabled(true);
         dash.setWebChromeClient(new WebChromeClient());
         dash.addJavascriptInterface(new Jembatan(), "App");
         area.addView(dash);
-        layar.addView(kembali);
+        layar.addView(bilah);
         layar.addView(area, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(layar);
         lihat(0);
@@ -159,9 +194,36 @@ public class MainActivity extends Activity {
         susunData();
     }
 
+    // Sama seperti memutar roda mouse di game: memperkecil atau memperbesar kamera
+    private void geserZoom(int arah) {
+        if (game[dilihat] != null) game[dilihat].evaluateJavascript(
+                "document.querySelectorAll('canvas').forEach(c=>c.dispatchEvent(new WheelEvent('wheel',{deltaY:"
+                        + arah + ",bubbles:true,cancelable:true})))", null);
+    }
+
+    private void aturKerja(int i, String kerja) {
+        // Nambang/mancing tidak bisa bersamaan dengan quest
+        if (!kerja.equals("") && !simpan.getString("quest" + (i - 1), "").equals("")) aturQuest(i, "");
+        simpan.edit().putString("kerja" + i, kerja).apply();
+        jalankan(i, "lhBot.kerja('" + kerja + "')");
+        tulisQuest();
+    }
+
     private void aturQuest(int i, String mode) {
+        if (!mode.equals("")) aturKerja(i, "");
         simpan.edit().putString("quest" + (i - 1), mode).apply();
         jalankan(i, "lhBot.quest('" + mode + "')");
+        // Quest dimatikan: AUTO ikut mati supaya karakter berhenti
+        if (mode.equals("")) jalankan(i, "lhBot.auto(false)");
+        tulisQuest();
+    }
+
+    private void tulisQuest() {
+        if (dilihat == 0) return;
+        String mode = simpan.getString("quest" + (dilihat - 1), "");
+        tombolQuest.setText("Quest: " + (mode.equals("") ? "MATI" : mode.toUpperCase()));
+        String k = simpan.getString("kerja" + dilihat, "");
+        tombolKerja.setText(k.equals("") ? "Kerja: MATI" : k.equals("nambang") ? "Nambang" : "Mancing");
     }
 
     private void simpanDaftar() {
@@ -202,7 +264,16 @@ public class MainActivity extends Activity {
                 jalankan(i, "lhBot.quest('" + simpan.getString("quest" + (i - 1), "") + "')");
                 jalankan(i, "lhBot.fps(" + (dilihat == i ? fps : 5) + ")");
                 zoomkan(i);
+                jalankan(i, "lhBot.kerja('" + simpan.getString("kerja" + i, "") + "')");
                 jalankan(i, "lhBot.latar(" + diLatar + ")");
+            }
+
+            @Override
+            public void onReceivedError(WebView v, WebResourceRequest r, WebResourceError e) {
+                // Halaman gagal dimuat (internet putus): coba lagi 15 detik kemudian
+                if (r.isForMainFrame()) v.postDelayed(() -> {
+                    if (game[i] == v) v.loadUrl(URL_GAME);
+                }, 15000);
             }
 
             @Override
@@ -257,7 +328,7 @@ public class MainActivity extends Activity {
             p.getWebStorage().deleteAllData();
         }
         ada[i] = false;
-        simpan.edit().remove("quest" + (i - 1)).apply();
+        simpan.edit().remove("quest" + (i - 1)).remove("kerja" + i).apply();
         simpanDaftar();
     }
 
@@ -266,10 +337,11 @@ public class MainActivity extends Activity {
         if (i == 0) {
             dash.setVisibility(View.VISIBLE);
             dash.bringToFront();
-            kembali.setVisibility(View.GONE);
+            bilah.setVisibility(View.GONE);
         } else if (game[i] != null) {
             dash.setVisibility(View.GONE);
-            kembali.setVisibility(View.VISIBLE);
+            bilah.setVisibility(View.VISIBLE);
+            tulisQuest();
             game[i].bringToFront();
         }
         // Akun yang tidak dilihat digambar lebih jarang supaya ringan
