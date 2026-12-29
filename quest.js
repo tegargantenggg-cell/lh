@@ -191,30 +191,66 @@
   let modul = null, memuat = false, tujuan = null, mulaiMemuat = 0;
   const lewat = new Map();
 
-  function alamat(nama) {
-    const pola = new RegExp('/' + nama + '-[\\w-]+\\.js$');
-    const semua = performance.getEntriesByType('resource').map((r) => r.name)
+  // Kumpulkan semua file JS game yang sudah dimuat, apa pun namanya
+  let info = '';
+  async function daftarFile() {
+    const awal = performance.getEntriesByType('resource').map((r) => r.name)
       .concat(Array.from(document.querySelectorAll('link[rel="modulepreload"], script[src]'))
         .map((e) => e.href || e.src));
-    return Array.from(new Set(semua.filter((u) => pola.test(u.split('?')[0]))));
+    const cocok = (u) => /\.js(\?.*)?$/.test(u) && !/worker/i.test(u)
+      && /mendoka\.com|localhost/.test(new URL(u).hostname);
+    const antre = Array.from(new Set(awal.filter((u) => u && cocok(u))));
+    const hasil = new Map();
+    for (let i = 0; i < antre.length && i < 120; i++) {
+      try {
+        const isi = await (await fetch(antre[i])).text();
+        hasil.set(antre[i], isi);
+        // Ikuti "import ... from './x.js'": file itu pasti sudah dimuat game
+        const pola = /(?:\bfrom\s*|\bimport\s*)["'`](\.{1,2}\/[^"'`$]+\.js)["'`]/g;
+        let m;
+        while ((m = pola.exec(isi))) {
+          const u = new URL(m[1], antre[i]).href;
+          if (!antre.includes(u) && cocok(u)) antre.push(u);
+        }
+      } catch (e) { /* file dilewati */ }
+    }
+    return hasil;
   }
 
   async function muatModul() {
-    let dunia = [], urat = null, jenis = {};
-    for (const u of alamat('session')) {
-      const m = await import(u);
-      // Fungsi tanpa isian "() => x": salah satunya mengembalikan dunia game
-      dunia = dunia.concat(Object.values(m)
-        .filter((f) => typeof f === 'function' && /^\(\)=>[\w$]+$/.test(String(f))));
-    }
-    for (const u of alamat('i18n')) {
-      const m = await import(u);
+    let dunia = [], urat = null, jenis = {}, dipakai = 0;
+    const file = await daftarFile();
+    for (const u of file.keys()) {
+      let m;
+      try { m = await import(u); } catch (e) { continue; }
+      dipakai++;
       Object.values(m).forEach((v) => {
-        if (typeof v === 'function' && /\.veins\?\?/.test(String(v))) urat = v;
-        else if (v && typeof v === 'object' && v['copper-vein']) jenis = v;
+        if (typeof v === 'function') {
+          const t = String(v);
+          // Fungsi tanpa isian "() => x": salah satunya mengembalikan dunia game
+          if (/^(\(\)=>[\w$]+|function [\w$]*\(\)\{return [\w$]+\})$/.test(t)) dunia.push(v);
+          else if (/\.veins\?\?/.test(t)) urat = v;
+        } else if (v && typeof v === 'object' && v['copper-vein']) jenis = v;
       });
     }
+    info = 'file ' + file.size + '/' + dipakai + ', dunia ' + dunia.length + ', ore ' + (urat ? 1 : 0);
     if (dunia.length && urat) modul = { dunia, urat, jenis };
+  }
+
+  // Cadangan: tombol "ambil" pada gamepad tiruan menambang batu terdekat
+  let pad = null, tekanSejak = 0;
+  function tekanAmbil(kini) {
+    if (!pad) {
+      pad = { connected: true, index: 0, id: 'Xbox 360 Controller', mapping: 'standard',
+        axes: [0, 0, 0, 0], timestamp: 0,
+        buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })) };
+      Object.defineProperty(navigator, 'getGamepads', { configurable: true, value: () => [pad] });
+    }
+    const atur = (on) => { pad.buttons[2] = { pressed: on, value: on ? 1 : 0 }; pad.timestamp = performance.now(); };
+    if (kini - tekanSejak < 4000) return;
+    tekanSejak = kini;
+    atur(true);
+    setTimeout(() => atur(false), 600);
   }
 
   function ambilDunia() {
@@ -240,12 +276,13 @@
       if (!memuat) {
         memuat = true;
         mulaiMemuat = mulaiMemuat || kini;
-        muatModul().catch((e) => lapor('nambang: gagal baca game, ' + e.message))
+        muatModul().catch((e) => { info = e.message; })
           .then(() => { memuat = false; });
       }
-      lapor(kini - mulaiMemuat > 20000
-        ? 'nambang: data game tidak terbaca (screenshot ini)'
-        : 'nambang: membaca data game');
+      if (kini - mulaiMemuat > 8000) {
+        tekanAmbil(kini);
+        lapor('nambang: batu terdekat saja [' + (info || 'masih membaca') + ']');
+      } else lapor('nambang: membaca data game');
       return;
     }
     const dunia = ambilDunia();
