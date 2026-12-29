@@ -126,8 +126,24 @@
     }
   }
 
+  // Auto hidup lagi: berlaku walau quest sedang mati
+  let mati = 0;
+  function hidupLagi() {
+    const b = satu('[data-tut="respawn"]');
+    if (!b) { mati = 0; return false; }
+    if (!mati) mati = Date.now();
+    lapor('karakter mati, kembali ke waypoint');
+    if (Date.now() - mati > 4000 && !b.disabled) {
+      mati = Date.now();
+      aturAuto(false);
+      tanda = ''; // quest diklik ulang supaya karakter jalan balik
+      b.click();
+    }
+    return true;
+  }
+
   function langkah() {
-    if (!mode) return;
+    if (hidupLagi() || !mode) return;
     if (cerita() || jendelaQuest() || obrolanNpc()) return;
     pilihQuest();
   }
@@ -143,4 +159,112 @@
   window.lhBot = window.lhBot || {};
   window.lhBot.quest = window.lhSetQuest;
   setInterval(() => { try { langkah(); } catch (e) { lapor('error: ' + e.message); } }, 1500);
+})();
+
+// Auto Nambang dan Auto Mancing: karakter harus sudah berada di dekat batu atau air
+(() => {
+  if (window.lhSetKerja) return;
+  let mode = '', klik = 0, aktif = 0;
+  const satu = (q) => document.querySelector(q);
+  const lapor = (t) => { window.__lhStatus = t; };
+
+  function matikanAuto() {
+    const b = satu('button[data-tut="auto"]');
+    if (b && (b.classList.contains('on') || b.classList.contains('lit'))) b.click();
+  }
+
+  function mancing(kini) {
+    const oto = satu('.lf-auto');
+    if (oto && !oto.classList.contains('on')) { oto.click(); aktif = kini; return; }
+    if (oto || satu('.lf-hint')) { aktif = kini; lapor('mancing: menunggu ikan'); return; }
+    if (kini - klik > 5000) {
+      klik = kini;
+      ['keydown', 'keyup'].forEach((jenis) => window.dispatchEvent(
+        new KeyboardEvent(jenis, { code: 'KeyF', key: 'f', bubbles: true })));
+    }
+    lapor(kini - aktif > 20000
+      ? 'mancing: dekati air, cek pancing dan umpan'
+      : 'mancing: melempar kail');
+  }
+
+  function nambang(kini) {
+    if (satu('.lm-strike, .lm-pips')) { aktif = kini; lapor('nambang: memukul batu'); return; }
+    // Tombol Interact tidak sengaja membuka obrolan NPC: tutup lagi
+    const pamit = satu('.dlg .dlg-choices button.bye');
+    if (pamit) { pamit.click(); lapor('nambang: menjauhlah dari NPC'); return; }
+    if (kini - klik > 4000) {
+      // Ikon tangan (Interact) sama di semua bahasa
+      const ikon = satu('button.tc-small path[d^="M8 12.5V5.5"]');
+      if (!ikon) { lapor('nambang: tombol Interact tidak ditemukan'); return; }
+      klik = kini;
+      ikon.closest('button').click();
+    }
+    lapor(kini - aktif > 30000
+      ? 'nambang: tidak ada batu di dekat sini, pindah mendekati batu'
+      : 'nambang: mencari batu');
+  }
+
+  window.lhSetKerja = (baru) => {
+    if (baru === mode) return;
+    const oto = satu('.lf-auto.on');
+    if (mode === 'mancing' && oto) oto.click();
+    mode = baru;
+    klik = 0;
+    aktif = Date.now();
+    lapor('');
+  };
+  window.lhBot = window.lhBot || {};
+  window.lhBot.kerja = window.lhSetKerja;
+  setInterval(() => {
+    if (!mode) return;
+    try {
+      matikanAuto();
+      (mode === 'mancing' ? mancing : nambang)(Date.now());
+    } catch (e) { lapor('error: ' + e.message); }
+  }, 1500);
+})();
+
+// Auto sambung ulang: koneksi putus, layar pilih karakter, dan AUTO setelah dimuat ulang
+(() => {
+  if (window.__lhSambung) return;
+  window.__lhSambung = true;
+  let putus = 0, klik = 0, pulihkan = true;
+  const satu = (q) => document.querySelector(q);
+  const lapor = (t) => { window.__lhStatus = t; };
+  const simpanan = {
+    baca: () => { try { return sessionStorage.getItem('lhAuto'); } catch (e) { return null; } },
+    tulis: (v) => { try { sessionStorage.setItem('lhAuto', v); } catch (e) {} }
+  };
+
+  setInterval(() => {
+    const kini = Date.now();
+    const tirai = satu('.reconnect-veil');
+    if (tirai) {
+      if (!putus) { putus = klik = kini; }
+      pulihkan = true;
+      lapor('koneksi putus, menyambung ulang');
+      const tombol = tirai.querySelector('.k2-btn.primary');
+      if (tombol && !tombol.disabled && kini - klik > 15000) { klik = kini; tombol.click(); }
+      // Selama masih mencoba (lentera bergoyang) jangan dimuat ulang: bisa sedang antre
+      if (!tirai.querySelector('.k2-sway') && kini - putus > 90000) location.reload();
+      return;
+    }
+    putus = 0;
+    const masuk = Array.from(document.querySelectorAll('.cs-enter'))
+      .find((b) => b.offsetParent !== null);
+    if (masuk) {
+      pulihkan = true;
+      if (kini - klik > 10000) { klik = kini; lapor('masuk lagi ke dunia'); masuk.click(); }
+      return;
+    }
+    const auto = satu('button[data-tut="auto"]');
+    if (!auto || satu('[data-tut="respawn"]')) return;
+    const nyala = auto.classList.contains('on') || auto.classList.contains('lit');
+    if (pulihkan) {
+      pulihkan = false;
+      if (simpanan.baca() === '1' && !nyala) auto.click();
+      return;
+    }
+    simpanan.tulis(nyala ? '1' : '0');
+  }, 2000);
 })();
