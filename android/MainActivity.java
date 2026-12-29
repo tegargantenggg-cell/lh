@@ -106,17 +106,22 @@ public class MainActivity extends Activity {
         Button dekat = new Button(this);
         dekat.setText("+");
         dekat.setOnClickListener(v -> geserZoom(-150));
-        for (Button t : new Button[]{kembali, tombolQuest, tombolKerja, jauh, dekat}) {
+        Button jual = new Button(this);
+        jual.setText("Jual");
+        jual.setOnClickListener(v -> jalankan(dilihat, "lhBot.jual()"));
+        for (Button t : new Button[]{kembali, tombolQuest, tombolKerja, jual, jauh, dekat}) {
             t.setMinWidth(0);
             t.setMinimumWidth(0);
             t.setPadding(0, 0, 0, 0);
         }
+        jual.setAllCaps(false);
         kembali.setAllCaps(false);
         tombolQuest.setAllCaps(false);
         tombolKerja.setAllCaps(false);
         bilah.addView(kembali, new LinearLayout.LayoutParams(0, -2, 1));
         bilah.addView(tombolQuest, new LinearLayout.LayoutParams(0, -2, 1));
         bilah.addView(tombolKerja, new LinearLayout.LayoutParams(0, -2, 1));
+        bilah.addView(jual, new LinearLayout.LayoutParams(0, -2, 0.7f));
         bilah.addView(jauh, new LinearLayout.LayoutParams(0, -2, 0.5f));
         bilah.addView(dekat, new LinearLayout.LayoutParams(0, -2, 0.5f));
         area = new FrameLayout(this);
