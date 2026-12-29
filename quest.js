@@ -161,7 +161,7 @@
   setInterval(() => { try { langkah(); } catch (e) { lapor('error: ' + e.message); } }, 1500);
 })();
 
-// Auto Nambang dan Auto Mancing: karakter harus sudah berada di dekat batu atau air
+// Auto Nambang (cari ore di map sendiri) dan Auto Mancing (harus dekat air)
 (() => {
   if (window.lhSetKerja) return;
   let mode = '', klik = 0, aktif = 0;
@@ -187,21 +187,143 @@
       : 'mancing: melempar kail');
   }
 
-  function nambang(kini) {
-    if (satu('.lm-strike, .lm-pips')) { aktif = kini; lapor('nambang: memukul batu'); return; }
-    // Tombol Interact tidak sengaja membuka obrolan NPC: tutup lagi
-    const pamit = satu('.dlg .dlg-choices button.bye');
-    if (pamit) { pamit.click(); lapor('nambang: menjauhlah dari NPC'); return; }
-    if (kini - klik > 4000) {
-      // Ikon tangan (Interact) sama di semua bahasa
-      const ikon = satu('button.tc-small path[d^="M8 12.5V5.5"]');
-      if (!ikon) { lapor('nambang: tombol Interact tidak ditemukan'); return; }
-      klik = kini;
-      ikon.closest('button').click();
+  // Ambil dunia game dan daftar ore langsung dari file JS game yang sudah dimuat
+  let modul = null, memuat = false, tujuan = null, mulaiMemuat = 0;
+  const lewat = new Map();
+
+  function alamat(nama) {
+    const pola = new RegExp('/' + nama + '-[\\w-]+\\.js$');
+    const semua = performance.getEntriesByType('resource').map((r) => r.name)
+      .concat(Array.from(document.querySelectorAll('link[rel="modulepreload"], script[src]'))
+        .map((e) => e.href || e.src));
+    return Array.from(new Set(semua.filter((u) => pola.test(u.split('?')[0]))));
+  }
+
+  async function muatModul() {
+    let dunia = [], urat = null, jenis = {};
+    for (const u of alamat('session')) {
+      const m = await import(u);
+      // Fungsi tanpa isian "() => x": salah satunya mengembalikan dunia game
+      dunia = dunia.concat(Object.values(m)
+        .filter((f) => typeof f === 'function' && /^\(\)=>[\w$]+$/.test(String(f))));
     }
-    lapor(kini - aktif > 30000
-      ? 'nambang: tidak ada batu di dekat sini, pindah mendekati batu'
-      : 'nambang: mencari batu');
+    for (const u of alamat('i18n')) {
+      const m = await import(u);
+      Object.values(m).forEach((v) => {
+        if (typeof v === 'function' && /\.veins\?\?/.test(String(v))) urat = v;
+        else if (v && typeof v === 'object' && v['copper-vein']) jenis = v;
+      });
+    }
+    if (dunia.length && urat) modul = { dunia, urat, jenis };
+  }
+
+  function ambilDunia() {
+    for (const f of modul.dunia) {
+      const d = f();
+      if (d && typeof d.mineAt === 'function' && d.views) return d;
+    }
+    return null;
+  }
+
+  const jarak = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  const kunci = (p) => Math.round(p.x) + ',' + Math.round(p.y);
+  const boleh = (k, kini) => !(lewat.get(k) > kini);
+
+  function nambang(kini) {
+    if (satu('.lm-strike, .lm-pips')) {
+      aktif = kini;
+      if (tujuan) tujuan.kena = kini;
+      lapor('nambang: memukul batu');
+      return;
+    }
+    if (!modul) {
+      if (!memuat) {
+        memuat = true;
+        mulaiMemuat = mulaiMemuat || kini;
+        muatModul().catch((e) => lapor('nambang: gagal baca game, ' + e.message))
+          .then(() => { memuat = false; });
+      }
+      lapor(kini - mulaiMemuat > 20000
+        ? 'nambang: data game tidak terbaca (screenshot ini)'
+        : 'nambang: membaca data game');
+      return;
+    }
+    const dunia = ambilDunia();
+    const saya = dunia && dunia.views.get(dunia.selfId);
+    if (!saya) { lapor('nambang: menunggu masuk dunia'); return; }
+    if (satu('[data-tut="respawn"]')) return;
+    const peta = dunia.map;
+    const daftar = peta ? modul.urat(peta) : [];
+    const jenisDi = (p) => {
+      const u = daftar.find((d) => jarak(d, p) < 80);
+      return u ? u.vein : '';
+    };
+
+    // Batu yang sedang didatangi: tunggu selama karakter masih jalan
+    if (tujuan) {
+      if (tujuan.kena) { lewat.set(tujuan.k, kini + 30000); tujuan = null; }
+      // Sudah sampai di titik ore: lanjut pilih batunya
+      else if (!tujuan.batu && !dunia.walking && jarak(saya.pos, tujuan.titik) < 180) tujuan = null;
+      else {
+        if (dunia.walking) tujuan.diam = kini;
+        if (kini - tujuan.diam < 6000 && kini - tujuan.sejak < 90000) {
+          lapor('nambang: jalan ke batu ' + tujuan.nama);
+          return;
+        }
+        // Tidak bisa ditambang (pickaxe kurang, dipakai orang, atau terhalang)
+        lewat.set(tujuan.k, kini + 120000);
+        if (tujuan.batu && tujuan.jenis) {
+          const g = 'gagal:' + tujuan.jenis;
+          const n = (lewat.get(g) || 0) + 1;
+          lewat.set(g, n);
+          if (n >= 2) { lewat.set(tujuan.jenis, kini + 600000); lewat.set(g, 0); }
+        }
+        tujuan = null;
+      }
+    }
+
+    const terdekat = (a, b) => jarak(saya.pos, a.pos) - jarak(saya.pos, b.pos);
+    const batu = Array.from(dunia.views.values())
+      .filter((v) => v.kind === 6 && v.node && v.node.full.visible
+        && boleh(kunci(v.pos), kini) && boleh(jenisDi(v.pos), kini))
+      .sort(terdekat)[0];
+    if (batu) {
+      const j = jenisDi(batu.pos);
+      tujuan = { k: kunci(batu.pos), jenis: j, batu: true, sejak: kini, diam: kini,
+        nama: (modul.jenis[j] && modul.jenis[j].name) || '' };
+      dunia.mineAt(batu);
+      return;
+    }
+    const titik = daftar
+      .filter((p) => boleh(kunci(p), kini) && boleh(p.vein, kini))
+      .sort((a, b) => jarak(saya.pos, a) - jarak(saya.pos, b))[0];
+    if (!titik) {
+      lapor(daftar.length ? 'nambang: menunggu batu muncul lagi'
+        : 'nambang: map ini tidak ada ore, pindah map');
+      return;
+    }
+    if (jarak(saya.pos, titik) < 180) {
+      lewat.set(kunci(titik), kini + 60000); // sampai tapi batunya sedang kosong
+      return;
+    }
+    tujuan = { titik, k: kunci(titik), jenis: titik.vein, batu: false, sejak: kini, diam: kini,
+      nama: (modul.jenis[titik.vein] && modul.jenis[titik.vein].name) || '' };
+    dunia.walkToPoint(titik.x + 60, titik.y + 20);
+  }
+
+  // Tulisan status di layar game supaya kelihatan bot sedang apa
+  function papan() {
+    let d = satu('.lh-papan');
+    if (!mode) { if (d) d.remove(); return; }
+    if (!d) {
+      d = document.createElement('div');
+      d.className = 'lh-papan';
+      d.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);top:30%;z-index:2147483647;'
+        + 'padding:4px 10px;border-radius:8px;background:#000b;color:#ffd36b;font:12px sans-serif;'
+        + 'white-space:nowrap;pointer-events:none';
+      document.body.appendChild(d);
+    }
+    d.textContent = window.__lhStatus || '';
   }
 
   window.lhSetKerja = (baru) => {
@@ -211,7 +333,10 @@
     mode = baru;
     klik = 0;
     aktif = Date.now();
+    tujuan = null;
+    lewat.clear();
     lapor('');
+    papan();
   };
   window.lhBot = window.lhBot || {};
   window.lhBot.kerja = window.lhSetKerja;
@@ -221,6 +346,7 @@
       matikanAuto();
       (mode === 'mancing' ? mancing : nambang)(Date.now());
     } catch (e) { lapor('error: ' + e.message); }
+    papan();
   }, 1500);
 })();
 
@@ -267,4 +393,69 @@
     }
     simpanan.tulis(nyala ? '1' : '0');
   }, 2000);
+})();
+
+// Jual Equipment Common di toko NPC (toko harus sudah dibuka sendiri)
+(() => {
+  if (window.lhJual) return;
+  let sibuk = false;
+  const jeda = (ms) => new Promise((r) => setTimeout(r, ms));
+  const semua = (q) => Array.from(document.querySelectorAll(q));
+
+  function kabar(t) {
+    window.__lhStatus = t;
+    const d = document.createElement('div');
+    d.className = 'lh-kabar';
+    d.textContent = t;
+    d.style.cssText = 'position:fixed;left:10%;right:10%;top:12%;z-index:2147483647;padding:12px;'
+      + 'border-radius:10px;background:#000d;color:#fff;font:15px sans-serif;text-align:center;pointer-events:none';
+    semua('.lh-kabar').forEach((x) => x.remove());
+    document.body.appendChild(d);
+    setTimeout(() => d.remove(), 4000);
+  }
+
+  // Tab jual (ke-2) dan kategori Equipment (ke-3): dipilih lewat urutan, bukan bahasa
+  async function pilih(q, ke) {
+    const b = semua(q)[ke];
+    if (!b || b.disabled) return false;
+    b.click();
+    await jeda(400);
+    return b.classList.contains('on');
+  }
+
+  async function jual() {
+    if (!document.querySelector('.lh-window.sh')) return kabar('Buka toko NPC dulu, lalu tekan Jual');
+    if (!await pilih('.sh-tabs button', 1) || !await pilih('.sh-kinds button', 2)) {
+      return kabar('Toko ini tidak bisa dipakai untuk jual');
+    }
+    let jumlah = 0;
+    for (let i = 0; i < 200; i++) {
+      // Lewati pancing, pickaxe, dan barang yang sudah di-upgrade (+1 dst)
+      const barang = semua('.sh-goods button.sh-good.rarity-common').find((b) => {
+        const ikon = b.querySelector('img');
+        return !b.disabled && !b.classList.contains('full') && !b.dataset.lhSudah
+          && !/(-rod|pickaxe)\.png/.test(ikon ? ikon.getAttribute('src') : '')
+          && !/\+\d/.test(b.querySelector('span') ? b.querySelector('span').textContent : '');
+      });
+      if (!barang) break;
+      barang.dataset.lhSudah = '1';
+      barang.click();
+      jumlah++;
+      await jeda(200);
+    }
+    if (!jumlah) return kabar('Tidak ada equipment Common untuk dijual');
+    const bayar = document.querySelector('[data-tut="shop-checkout"]');
+    if (!bayar || bayar.disabled) return kabar('Gagal menjual, cek keranjang di toko');
+    bayar.click();
+    kabar(jumlah + ' equipment Common terjual');
+  }
+
+  window.lhJual = async () => {
+    if (sibuk) return;
+    sibuk = true;
+    try { await jual(); } catch (e) { kabar('error: ' + e.message); }
+    sibuk = false;
+  };
+  window.lhBot = window.lhBot || {};
+  window.lhBot.jual = window.lhJual;
 })();
