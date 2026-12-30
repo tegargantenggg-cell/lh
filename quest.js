@@ -65,7 +65,6 @@
     const tulisan = (b) => teks(b.querySelector('em')); // "New Quest" / "Complete"
     const quest = (b) => /^(new quest|complete)$/i.test(tulisan(b))
       || tanya(b) === '!' || tanya(b) === '?';
-    // Daftar dibaca dari atas, jadi quest nomor 1 selalu didahulukan
     const ambil = pilihan.find((b) => quest(b) && !lewati.has(label(b)))
       || pilihan.find((b) => (b.dataset.tut || '').startsWith('npc-talk:'));
     if (ambil) {
@@ -108,7 +107,6 @@
     const hitung = !siap && Array.from(target.querySelectorAll('.tq-obj:not(.done) span'))
       .some((s) => s.textContent.includes('/'));
 
-    // Quest baru, berubah jadi siap setor, atau diam 60 detik: klik untuk jalan
     const kunci = mode + '|' + nama + '|' + siap;
     if (kunci !== tanda || (kini - progresTerakhir > 60000 && kini - klikTerakhir > 60000)) {
       tanda = kunci;
@@ -117,9 +115,7 @@
       target.click();
       return;
     }
-    // Sudah lama di tujuan tapi progres tidak naik: nyalakan AUTO
     if (hitung && kini - progresTerakhir > 25000 && kini - klikTerakhir > 25000) aturAuto(true);
-    // Macet 8 menit (misalnya quest mancing): coba quest lain dulu
     if (kini - progresTerakhir > 480000 && aktif.length + tawaran.length > 1) {
       lewati.set(nama, kini + 900000);
       progresTerakhir = kini;
@@ -205,7 +201,6 @@
       try {
         const isi = await (await fetch(antre[i])).text();
         hasil.set(antre[i], isi);
-        // Ikuti "import ... from './x.js'": file itu pasti sudah dimuat game
         const pola = /(?:\bfrom\s*|\bimport\s*)["'`](\.{1,2}\/[^"'`$]+\.js)["'`]/g;
         let m;
         while ((m = pola.exec(isi))) {
@@ -225,11 +220,12 @@
       try { m = await import(u); } catch (e) { continue; }
       dipakai++;
       Object.values(m).forEach((v) => {
+        if (v && typeof v.getState === 'function' && v.getState().inventory) window.__lhToko = v;
         if (typeof v === 'function') {
           const t = String(v);
-          // Fungsi tanpa isian "() => x": salah satunya mengembalikan dunia game
           if (/^(\(\)=>[\w$]+|function [\w$]*\(\)\{return [\w$]+\})$/.test(t)) dunia.push(v);
           else if (/\.veins\?\?/.test(t)) urat = v;
+          else if (/channelList:\[\]/.test(t)) window.__lhBukaCh = v;
         } else if (v && typeof v === 'object' && v['copper-vein']) jenis = v;
       });
     }
@@ -268,6 +264,7 @@
   function nambang(kini) {
     if (satu('.lm-strike, .lm-pips')) {
       aktif = kini;
+      window.__lhGagal = 0; // ore berhasil diambil
       if (tujuan) tujuan.kena = kini;
       lapor('nambang: memukul batu');
       return;
@@ -309,6 +306,7 @@
         }
         // Tidak bisa ditambang (pickaxe kurang, dipakai orang, atau terhalang)
         lewat.set(tujuan.k, kini + 120000);
+        window.__lhGagal = (window.__lhGagal || 0) + 1;
         if (tujuan.batu && tujuan.jenis) {
           const g = 'gagal:' + tujuan.jenis;
           const n = (lewat.get(g) || 0) + 1;
@@ -319,28 +317,33 @@
       }
     }
 
-    const terdekat = (a, b) => jarak(saya.pos, a.pos) - jarak(saya.pos, b.pos);
+    // Ore termahal dulu (sesuai pickaxe). Setelah 3x gagal: yang terdekat saja
+    const tier = (j) => (modul.jenis[j] && modul.jenis[j].pick) || 1;
+    const maks = window.__lhTier ? window.__lhTier() : 9;
+    const nilai = (j) => ((window.__lhGagal || 0) >= 3 ? 0 : tier(j));
+    const kosong = (p) => !!window.__lhKosong && window.__lhKosong(dunia, p);
+    const bisa = (p, j) => tier(j) <= maks && boleh(kunci(p), kini) && boleh(j, kini) && !kosong(p);
     const batu = Array.from(dunia.views.values())
-      .filter((v) => v.kind === 6 && v.node && v.node.full.visible
-        && boleh(kunci(v.pos), kini) && boleh(jenisDi(v.pos), kini))
-      .sort(terdekat)[0];
-    if (batu) {
+      .filter((v) => v.kind === 6 && v.node && v.node.full.visible && bisa(v.pos, jenisDi(v.pos)))
+      .sort((a, b) => nilai(jenisDi(b.pos)) - nilai(jenisDi(a.pos))
+        || jarak(saya.pos, a.pos) - jarak(saya.pos, b.pos))[0];
+    const titik = daftar.filter((p) => bisa(p, p.vein))
+      .sort((a, b) => nilai(b.vein) - nilai(a.vein) || jarak(saya.pos, a) - jarak(saya.pos, b))[0];
+    if (batu && (!titik || nilai(jenisDi(batu.pos)) >= nilai(titik.vein))) {
       const j = jenisDi(batu.pos);
       tujuan = { k: kunci(batu.pos), jenis: j, batu: true, sejak: kini, diam: kini,
         nama: (modul.jenis[j] && modul.jenis[j].name) || '' };
       dunia.mineAt(batu);
       return;
     }
-    const titik = daftar
-      .filter((p) => boleh(kunci(p), kini) && boleh(p.vein, kini))
-      .sort((a, b) => jarak(saya.pos, a) - jarak(saya.pos, b))[0];
     if (!titik) {
-      lapor(daftar.length ? 'nambang: menunggu batu muncul lagi'
+      lapor(daftar.length ? 'nambang: menunggu batu muncul lagi' + (window.__lhSisa ? window.__lhSisa(peta.id) : '')
         : 'nambang: map ini tidak ada ore, pindah map');
       return;
     }
     if (jarak(saya.pos, titik) < 180) {
       lewat.set(kunci(titik), kini + 60000); // sampai tapi batunya sedang kosong
+      window.__lhGagal = (window.__lhGagal || 0) + 1;
       return;
     }
     tujuan = { titik, k: kunci(titik), jenis: titik.vein, batu: false, sejak: kini, diam: kini,
