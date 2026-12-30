@@ -17,14 +17,14 @@ jobs:
         shell: bash
         run: |
           mkdir app
-          cp quest.js app/
+          cp quest.js android/extra.js android/dash.html pc/main.js app/
           cd app
 
           cat > package.json <<'EOF'
           {
             "name": "lh-multi",
             "productName": "LH Multi",
-            "version": "1.3.0",
+            "version": "2.0.0",
             "description": "Lantern Hearth multi akun",
             "author": "Cain",
             "main": "main.js",
@@ -34,238 +34,39 @@ jobs:
             },
             "build": {
               "appId": "shop.cains.lhmulti",
-              "files": ["main.js", "bar.html", "quest.js"],
+              "files": ["*.js", "*.html", "!node_modules"],
               "win": { "target": "portable" },
               "portable": { "artifactName": "LH-Multi.exe" }
             }
           }
           EOF
 
-          cat > main.js <<'EOF'
-          const { app, BaseWindow, WebContentsView, ipcMain, session } = require('electron');
-          const fs = require('fs');
-          const path = require('path');
+          cat > jembatan.js <<'EOF'
+          const { ipcRenderer } = require('electron');
+          window.App = {
+            data: () => ipcRenderer.sendSync('data'),
+            aksi: (a, i) => ipcRenderer.send('aksi', a, i)
+          };
+          EOF
 
-          const URL_GAME = 'https://lanternhearth.mendoka.com/play/';
-          const TINGGI_BAR = 76;
-          const MAKS = 8;
-
-          app.commandLine.appendSwitch('disable-renderer-backgrounding');
-          app.commandLine.appendSwitch('disable-background-timer-throttling');
-          app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
-
-          let win, bar, fileCfg;
-          const views = [];
-          let cfg = { jumlah: 2, fps: 20, zoom: 0.6, fokus: 0, mute: true, quest: [] };
-
-          function simpan() {
-            try { fs.writeFileSync(fileCfg, JSON.stringify(cfg)); } catch (e) {}
-          }
-
-          // Membatasi frame per detik supaya CPU VPS lebih ringan
-          function skripFps(fps) {
-            return `(() => {
-              window.__lhFps = ${Number(fps)};
-              if (window.__lhPasang) return;
-              window.__lhPasang = true;
-              const asli = window.requestAnimationFrame.bind(window);
-              const batal = window.cancelAnimationFrame.bind(window);
-              const peta = new Map();
-              let nomor = 0, slot = 0, jadwal = 0;
-              window.requestAnimationFrame = (cb) => {
-                if (!window.__lhFps) return asli(cb);
-                const id = 1000000000 + (++nomor);
-                const jeda = 1000 / window.__lhFps;
-                const kini = performance.now();
-                if (jadwal <= kini) { slot = Math.max(slot + jeda, kini); jadwal = slot; }
-                peta.set(id, setTimeout(() => {
-                  peta.set(id, asli((t) => { peta.delete(id); cb(t); }));
-                }, Math.max(0, jadwal - kini)));
-                return id;
-              };
-              window.cancelAnimationFrame = (id) => {
-                if (!peta.has(id)) return batal(id);
-                const h = peta.get(id);
-                clearTimeout(h); batal(h); peta.delete(id);
-              };
-            })()`;
-          }
-
-          // Menekan tombol AUTO bawaan game hanya kalau statusnya belum sesuai
-          function skripAuto(nyala) {
-            return `(() => {
-              const b = document.querySelector('button[data-tut="auto"]');
-              if (!b) return false;
-              const on = b.classList.contains('on') || b.classList.contains('lit');
-              if (on !== ${nyala}) b.click();
-              return true;
-            })()`;
-          }
-
-          // Auto quest ada di file quest.js (di akar repo)
-          function skripQuest(mode) {
-            const isi = fs.readFileSync(path.join(__dirname, 'quest.js'), 'utf8');
-            return isi + ';window.lhSetQuest(' + JSON.stringify(mode) + ')';
-          }
-
-          // Mode hemat: pakai Power Saver bawaan game (layar game berhenti digambar)
-          function skripHemat(nyala) {
-            return `(() => {
-              const aktif = !!document.querySelector('.psv:not(.leaving)');
-              if (aktif === ${nyala}) return true;
-              if (${nyala}) {
-                const b = document.querySelector('[data-tut="sc-saver"], button.pt-saver, [aria-label="Power Saver"]');
-                if (!b) return false;
-                b.click();
-                return true;
-              }
-              const tekan = (jenis) => window.dispatchEvent(
-                new KeyboardEvent(jenis, { code: 'Space', key: ' ', bubbles: true }));
-              tekan('keydown');
-              setTimeout(() => tekan('keyup'), 3000);
-              return true;
-            })()`;
-          }
-
-          function jalankan(v, kode) {
-            return v.webContents.executeJavaScript(kode, true).catch(() => false);
-          }
-
-          function buatView(i) {
-            const ses = session.fromPartition('persist:akun' + (i + 1));
-            ses.setUserAgent(ses.getUserAgent().replace(/ (lh-multi|LH Multi|LHMulti|Electron)\/\S+/g, ''));
-            // Saat Bisu dicentang, musik tidak ikut diunduh supaya lebih ringan
-            ses.webRequest.onBeforeRequest((d, lanjut) => {
-              lanjut({ cancel: cfg.mute && d.resourceType === 'media' });
-            });
-            const v = new WebContentsView({
-              webPreferences: { session: ses, backgroundThrottling: false }
-            });
-            const wc = v.webContents;
-            wc.on('dom-ready', () => {
-              wc.setZoomFactor(cfg.zoom);
-              wc.setAudioMuted(cfg.mute);
-              jalankan(v, skripFps(cfg.fps));
-              jalankan(v, skripQuest(cfg.quest[i] || ''));
-            });
-            // Jendela login (Google dll) dibuka dengan sesi akun yang sama
-            wc.setWindowOpenHandler(() => ({
-              action: 'allow',
-              overrideBrowserWindowOptions: { width: 520, height: 700, autoHideMenuBar: true }
-            }));
-            wc.on('render-process-gone', () => setTimeout(() => {
-              if (!wc.isDestroyed()) wc.reload();
-            }, 3000));
-            wc.loadURL(URL_GAME);
-            return v;
-          }
-
-          function aturJumlah() {
-            while (views.length < cfg.jumlah) {
-              const v = buatView(views.length);
-              views.push(v);
-              win.contentView.addChildView(v);
-            }
-            while (views.length > cfg.jumlah) {
-              const v = views.pop();
-              win.contentView.removeChildView(v);
-              v.webContents.close();
-            }
-            if (cfg.fokus > cfg.jumlah) cfg.fokus = 0;
-            tataLetak();
-          }
-
-          function tataLetak() {
-            const [w, h] = win.getContentSize();
-            bar.setBounds({ x: 0, y: 0, width: w, height: TINGGI_BAR });
-            const tinggi = Math.max(0, h - TINGGI_BAR);
-            const n = views.length;
-            const kolom = n <= 1 ? 1 : n <= 4 ? 2 : n <= 6 ? 3 : 4;
-            const baris = n <= 2 ? 1 : 2;
-            const lw = Math.floor(w / kolom);
-            const lh = Math.floor(tinggi / baris);
-            views.forEach((v, i) => {
-              if (cfg.fokus) {
-                v.setVisible(cfg.fokus === i + 1);
-                v.setBounds({ x: 0, y: TINGGI_BAR, width: w, height: tinggi });
-              } else {
-                v.setVisible(true);
-                v.setBounds({
-                  x: (i % kolom) * lw,
-                  y: TINGGI_BAR + Math.floor(i / kolom) * lh,
-                  width: lw - 2,
-                  height: lh - 2
-                });
-              }
-            });
-          }
-
-          ipcMain.handle('cfg', () => cfg);
-
-          ipcMain.on('atur', (e, kunci, nilai) => {
-            if (kunci === 'jumlah') cfg.jumlah = Math.min(MAKS, Math.max(1, Number(nilai)));
-            if (kunci === 'fps') cfg.fps = Number(nilai);
-            if (kunci === 'zoom') cfg.zoom = Number(nilai);
-            if (kunci === 'fokus') cfg.fokus = Number(nilai);
-            if (kunci === 'mute') cfg.mute = Boolean(nilai);
-            aturJumlah();
-            views.forEach((v) => {
-              v.webContents.setZoomFactor(cfg.zoom);
-              v.webContents.setAudioMuted(cfg.mute);
-              jalankan(v, skripFps(cfg.fps));
-            });
-            simpan();
-          });
-
-          ipcMain.handle('auto', async (e, nyala) => {
-            const hasil = await Promise.all(views.map((v) => jalankan(v, skripAuto(Boolean(nyala)))));
-            return hasil.filter(Boolean).length + '/' + views.length;
-          });
-
-          // Berlaku untuk akun yang dipilih di "Lihat" (atau semua)
-          ipcMain.on('quest', (e, mode) => {
-            views.forEach((v, i) => {
-              if (cfg.fokus && cfg.fokus !== i + 1) return;
-              cfg.quest[i] = mode;
-              jalankan(v, skripQuest(mode));
-            });
-            simpan();
-          });
-
-          ipcMain.handle('status', async () => {
-            const hasil = await Promise.all(views.map((v) => jalankan(v, 'window.__lhStatus || ""')));
-            return hasil.map((t, i) => (t ? 'A' + (i + 1) + ' ' + t : '')).filter(Boolean).join('  |  ');
-          });
-
-          ipcMain.handle('hemat', async (e, nyala) => {
-            const daftar = cfg.fokus ? [views[cfg.fokus - 1]] : views;
-            const hasil = await Promise.all(daftar.map((v) => jalankan(v, skripHemat(Boolean(nyala)))));
-            return hasil.filter(Boolean).length + '/' + daftar.length;
-          });
-
-          ipcMain.on('reload', () => {
-            const daftar = cfg.fokus ? [views[cfg.fokus - 1]] : views;
-            daftar.forEach((v) => v.webContents.reload());
-          });
-
-          if (!app.requestSingleInstanceLock()) {
-            app.quit();
-          } else {
-            app.on('second-instance', () => { if (win) { win.restore(); win.focus(); } });
-            app.whenReady().then(() => {
-              fileCfg = path.join(app.getPath('userData'), 'config.json');
-              try { cfg = Object.assign(cfg, JSON.parse(fs.readFileSync(fileCfg, 'utf8'))); } catch (e) {}
-              win = new BaseWindow({ width: 1280, height: 760, title: 'LH Multi', backgroundColor: '#111111' });
-              bar = new WebContentsView({ webPreferences: { nodeIntegration: true, contextIsolation: false } });
-              win.contentView.addChildView(bar);
-              bar.webContents.loadFile(path.join(__dirname, 'bar.html'));
-              aturJumlah();
-              win.on('resize', tataLetak);
-              win.maximize();
-              setTimeout(tataLetak, 500);
-              win.on('closed', () => app.quit());
-            });
-          }
+          cat > ringan.js <<'EOF'
+          // Dipasang sebelum game mulai: resolusi rendah, tanpa anti-aliasing dan efek
+          const { contextBridge } = require('electron');
+          if (location.hostname === 'lanternhearth.mendoka.com') contextBridge.executeInMainWorld({ func: () => {
+            Object.defineProperty(window, 'devicePixelRatio', { configurable: true, get: () => 0.8 });
+            const g = HTMLCanvasElement.prototype.getContext;
+            HTMLCanvasElement.prototype.getContext = function (t, o) {
+              if (String(t).startsWith('webgl')) o = Object.assign({}, o, { antialias: false, powerPreference: 'low-power' });
+              return g.call(this, t, o);
+            };
+            const c = () => {
+              const s = document.createElement('style');
+              s.textContent = '*,*::before,*::after{animation-duration:.001s!important;animation-iteration-count:1!important;'
+                + 'transition:none!important;backdrop-filter:none!important;box-shadow:none!important;text-shadow:none!important}';
+              document.documentElement.appendChild(s);
+            };
+            if (document.documentElement) c(); else addEventListener('DOMContentLoaded', c);
+          } });
           EOF
 
           cat > bar.html <<'EOF'
@@ -274,73 +75,33 @@ jobs:
           <head>
           <meta charset="utf-8">
           <style>
-            body { margin:0; height:76px; display:flex; flex-wrap:wrap; align-content:center; align-items:center; gap:6px 10px; padding:0 8px;
-                   background:#1b1b1f; color:#eee; font:13px Segoe UI, sans-serif; white-space:nowrap; overflow:hidden; }
-            select, button { background:#2c2c33; color:#eee; border:1px solid #555; border-radius:5px; padding:4px 8px; }
+            body { margin:0; height:44px; display:flex; align-items:center; gap:6px; padding:0 8px;
+                   background:#101318; font:13px Segoe UI, sans-serif; overflow:hidden; }
+            button { background:#232833; color:#eceef2; border:0; border-radius:8px; padding:7px 12px; white-space:nowrap; }
+            button:hover { background:#e8b64c; color:#16120a; }
           </style>
           </head>
           <body>
-            <label>Akun <select id="jumlah"></select></label>
-            <label>Lihat <select id="fokus"></select></label>
-            <label>FPS <select id="fps">
-              <option value="10">10</option><option value="20">20</option>
-              <option value="30">30</option><option value="0">Normal</option>
-            </select></label>
-            <label>Zoom <select id="zoom">
-              <option value="0.5">50%</option><option value="0.6">60%</option>
-              <option value="0.75">75%</option><option value="1">100%</option>
-            </select></label>
-            <label><input type="checkbox" id="mute"> Bisu</label>
-            <button id="nyala">AUTO semua ON</button>
-            <button id="mati">AUTO semua OFF</button>
-            <button id="reload">Muat ulang</button>
-            <button id="hon">Hemat ON</button>
-            <button id="hoff">Hemat OFF</button>
-            <button id="qmain">Quest MAIN</button>
-            <button id="qside">Quest SIDE</button>
-            <button id="qstop">Quest STOP</button>
-            <span id="info"></span>
-            <span id="status"></span>
+            <button data-a="menu">‹ Menu</button>
+            <button data-a="grid">Grid semua</button>
+            <button data-a="bquest" id="quest">Quest: MATI</button>
+            <button data-a="bkerja" id="kerja">Kerja: MATI</button>
+            <button data-a="jual">Jual</button>
+            <button data-a="jauh">Zoom −</button>
+            <button data-a="dekat">Zoom +</button>
+            <button data-a="bmuat">Muat ulang</button>
           <script>
             const { ipcRenderer } = require('electron');
-            const $ = (id) => document.getElementById(id);
-            function isiFokus(n, pilih) {
-              $('fokus').innerHTML = '<option value="0">Semua</option>';
-              for (let i = 1; i <= n; i++) $('fokus').add(new Option('Akun ' + i, i));
-              $('fokus').value = pilih <= n ? pilih : 0;
+            function segar() {
+              const s = ipcRenderer.sendSync('bilah');
+              document.getElementById('quest').textContent = 'Quest: ' + (s.quest ? s.quest.toUpperCase() : 'MATI');
+              document.getElementById('kerja').textContent =
+                s.kerja === 'nambang' ? 'Nambang' : s.kerja === 'mancing' ? 'Mancing' : 'Kerja: MATI';
             }
-            for (let i = 1; i <= 8; i++) $('jumlah').add(new Option(i, i));
-            ipcRenderer.invoke('cfg').then((c) => {
-              $('jumlah').value = c.jumlah;
-              isiFokus(c.jumlah, c.fokus);
-              $('fps').value = c.fps;
-              $('zoom').value = c.zoom;
-              $('mute').checked = c.mute;
+            document.querySelectorAll('button').forEach((b) => {
+              b.onclick = () => { ipcRenderer.send('aksi', b.dataset.a, 0); setTimeout(segar, 100); };
             });
-            ['jumlah', 'fokus', 'fps', 'zoom'].forEach((id) => {
-              $(id).onchange = () => {
-                ipcRenderer.send('atur', id, $(id).value);
-                if (id === 'jumlah') isiFokus(Number($(id).value), Number($('fokus').value));
-              };
-            });
-            $('mute').onchange = () => ipcRenderer.send('atur', 'mute', $('mute').checked);
-            async function auto(nyala) {
-              const hasil = await ipcRenderer.invoke('auto', nyala);
-              $('info').textContent = 'Tombol AUTO ditemukan: ' + hasil;
-            }
-            $('nyala').onclick = () => auto(true);
-            $('mati').onclick = () => auto(false);
-            $('reload').onclick = () => ipcRenderer.send('reload');
-            async function hemat(nyala) {
-              const hasil = await ipcRenderer.invoke('hemat', nyala);
-              $('info').textContent = 'Mode hemat: ' + hasil;
-            }
-            $('hon').onclick = () => hemat(true);
-            $('hoff').onclick = () => hemat(false);
-            $('qmain').onclick = () => ipcRenderer.send('quest', 'main');
-            $('qside').onclick = () => ipcRenderer.send('quest', 'side');
-            $('qstop').onclick = () => ipcRenderer.send('quest', '');
-            setInterval(async () => { $('status').textContent = await ipcRenderer.invoke('status'); }, 2000);
+            setInterval(segar, 1000);
           </script>
           </body>
           </html>
@@ -357,5 +118,4 @@ jobs:
         with:
           name: LH-Multi
           path: app/dist/LH-Multi.exe
-          
           
