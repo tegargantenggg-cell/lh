@@ -187,7 +187,14 @@ function aturQuest(i, mode) {
 const sasaran = () => (dilihat > 0 ? [dilihat] : nomorBuka());
 
 function lakukan(a, i) {
-  if (a === 'menu') lihat(0);
+  if (a.startsWith('bot:')) {
+    [cfg.bt, cfg.bc, cfg.bu] = a.slice(4).split(' ');
+    botVersi++;
+    botTerakhir = null;
+    botStatus = cfg.bt ? 'Menghubungkan…' : '';
+  } else if (a.startsWith('wh:')) cfg.wh = a.slice(3);
+  else if (a === 'wm') cfg.wm = { 15: 30, 30: 60, 60: 180 }[cfg.wm || 30] || 15;
+  else if (a === 'menu') lihat(0);
   else if (a === 'grid') lihat(GRID);
   else if (a === 'tambah') {
     for (let n = 1; n <= MAKS; n++) {
@@ -250,7 +257,7 @@ ipcMain.on('aksi', (e, a, i) => lakukan(a, i));
 
 ipcMain.on('data', (e) => {
   e.returnValue = JSON.stringify({
-    bisa: true, fps: cfg.fps, zoom: cfg.zoom, bisu: cfg.mute,
+    bisa: true, wh: cfg.wh || '', wm: cfg.wm || 30, bot: botStatus || 'Bot belum dipasang', fps: cfg.fps, zoom: cfg.zoom, bisu: cfg.mute,
     akun: cfg.akun.map((i) => ({ id: i, buka: !!game[i], quest: cfg.quest[i] || '', info: info[i] || null }))
   });
 });
@@ -259,6 +266,101 @@ ipcMain.on('bilah', (e) => {
   const i = sasaran()[0];
   e.returnValue = { quest: cfg.quest[i] || '', kerja: cfg.kerja[i] || '', dilihat };
 });
+
+// ---- Bot Discord: membaca perintah dari satu channel, hanya dari pemiliknya ----
+let botStatus = '';
+let botTerakhir = null; // id pesan terakhir yang sudah dilihat
+let botVersi = 0;
+
+async function discord(jalur, isi) {
+  const r = await fetch('https://discord.com/api/v10' + jalur, {
+    method: isi ? 'POST' : 'GET',
+    headers: {
+      Authorization: 'Bot ' + cfg.bt,
+      'Content-Type': 'application/json',
+      'User-Agent': 'DiscordBot (https://lanternhearth.mendoka.com, 1.0)'
+    },
+    body: isi ? JSON.stringify(isi) : undefined
+  });
+  if (r.ok) return r.json();
+  const salah = new Error({ 401: 'Token bot salah', 403: 'Bot tidak punya akses ke channel',
+    404: 'ID channel salah' }[r.status] || 'Discord error ' + r.status);
+  if (r.status === 429) salah.tunggu = ((await r.json()).retry_after || 5) * 1000;
+  throw salah;
+}
+
+const BANTUAN = ['**Perintah**',
+  '`!status` semua akun',
+  '`!tas` isi tas semua akun (`!tas 2` akun 2 saja)',
+  '`!nambang 1` / `!mancing 1`',
+  '`!quest 1 main` / `!quest 1 side`',
+  '`!stop 1` matikan quest dan kerja',
+  '`!muat 1` muat ulang game',
+  'Ganti nomor dengan `semua` untuk semua akun'].join('\n');
+
+function ringkas(i, denganTas) {
+  const d = info[i];
+  if (!d) return '**Akun ' + i + '**: data belum terbaca';
+  const mode = cfg.quest[i] ? 'quest ' + cfg.quest[i] : cfg.kerja[i] || 'tidak ada';
+  let t = '**' + i + '. ' + (d.nama || 'Akun ' + i) + '** · Lv.' + (d.level ?? '-')
+    + ' · Gold ' + (d.gold === null || d.gold === undefined ? '-' : d.gold.toLocaleString('id-ID'))
+    + '\nMode: ' + mode + (d.status ? ' · ' + d.status : '');
+  if (denganTas) {
+    t += '\n' + (d.tas ? d.tas.map((b) => b[0] + ' ×' + b[1]).join('\n') || 'Tas kosong' : 'Tas belum terbaca');
+  }
+  return t.slice(0, 1900);
+}
+
+// Mengembalikan daftar balasan untuk satu perintah
+function perintah(teks) {
+  const [kata, siapa, mode] = teks.trim().toLowerCase().split(/\s+/);
+  if (kata === '!bantu' || kata === '!help') return [BANTUAN];
+  if (!['!status', '!tas', '!nambang', '!mancing', '!quest', '!stop', '!muat'].includes(kata)) return [];
+  const baca = kata === '!status' || kata === '!tas';
+  let daftar = nomorBuka();
+  if (siapa && siapa !== 'semua') daftar = daftar.filter((i) => i === Number(siapa));
+  else if (!siapa && !baca) return ['Sebutkan nomor akun atau `semua`. Contoh: `' + kata + ' 1`'];
+  if (!daftar.length) return ['Akun itu tidak terbuka'];
+  if (baca) return daftar.map((i) => ringkas(i, kata === '!tas'));
+  if (kata === '!quest' && mode !== 'main' && mode !== 'side') return ['Contoh: `!quest 1 main`'];
+  daftar.forEach((i) => {
+    if (kata === '!quest') aturQuest(i, mode);
+    else if (kata === '!muat') game[i].webContents.reload();
+    else if (kata === '!stop') { aturQuest(i, ''); aturKerja(i, ''); }
+    else aturKerja(i, kata.slice(1));
+  });
+  simpan();
+  return ['OK: ' + kata.slice(1) + (mode ? ' ' + mode : '') + ' untuk akun ' + daftar.join(', ')];
+}
+
+async function cekDiscord() {
+  let jeda = 5000;
+  const versi = botVersi;
+  if (cfg.bt && cfg.bc && cfg.bu) {
+    try {
+      const jalur = '/channels/' + cfg.bc + '/messages';
+      // Saat baru menyala, pesan lama tidak dijalankan
+      const pesan = await discord(jalur + (botTerakhir === null ? '?limit=1' : '?limit=20&after=' + botTerakhir));
+      if (versi === botVersi) {
+        const baru = botTerakhir !== null;
+        if (botTerakhir === null) botTerakhir = '0';
+        // Discord mengirim yang terbaru lebih dulu
+        for (const p of pesan.reverse()) {
+          botTerakhir = p.id;
+          if (!baru || p.author.id !== cfg.bu) continue;
+          for (const balas of perintah(p.content || '')) {
+            await discord(jalur, { content: balas, allowed_mentions: { parse: [] } });
+          }
+        }
+        botStatus = 'Bot aktif (ketik !bantu di Discord)';
+      }
+    } catch (e) {
+      botStatus = e.message;
+      jeda = e.tunggu || 20000;
+    }
+  }
+  setTimeout(cekDiscord, jeda);
+}
 
 async function pantau() {
   for (const i of nomorBuka()) info[i] = await jalankan(i, 'lhBot.info && lhBot.info()');
@@ -294,6 +396,7 @@ if (!app.requestSingleInstanceLock()) {
     cfg.akun.forEach(buka);
     tataLetak();
     pantau();
+    cekDiscord();
     win.on('resize', tataLetak);
     win.maximize();
     setTimeout(tataLetak, 500);
