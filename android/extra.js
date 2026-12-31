@@ -11,6 +11,26 @@
     return Math.round(parseFloat(m[1].replace(',', '.')) * kali);
   };
 
+  // Isi tas digabung per nama barang (yang sedang dipakai tidak ikut)
+  let dimuat = 0;
+  const isiTas = () => {
+    if (!window.__lhToko) {
+      // Data game baru bisa dibaca setelah karakter masuk dunia
+      if (window.__lhMuat && satu('button[data-tut="auto"]') && Date.now() - dimuat > 60000) {
+        dimuat = Date.now();
+        window.__lhMuat().catch(() => {});
+      }
+      return null;
+    }
+    const jumlah = {};
+    (window.__lhToko.getState().inventory || []).forEach((b) => {
+      if (b.equipped >= 0) return;
+      const nama = String(b.item).split('-').map((k) => k.charAt(0).toUpperCase() + k.slice(1)).join(' ');
+      jumlah[nama] = (jumlah[nama] || 0) + (b.qty || 1);
+    });
+    return Object.keys(jumlah).sort().map((n) => [n, jumlah[n]]);
+  };
+
   window.lhBot.info = () => {
     const emas = document.querySelectorAll('.tc-money > b');
     const bilahExp = satu('.pt-exp, .tc-exp');
@@ -29,7 +49,8 @@
       gold: gold,
       auto: !!auto && (auto.classList.contains('on') || auto.classList.contains('lit')),
       hemat: !!satu('.psv:not(.leaving)'),
-      status: window.__lhStatus || ''
+      status: window.__lhStatus || '',
+      tas: isiTas()
     };
   };
 
