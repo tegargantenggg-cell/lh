@@ -226,6 +226,7 @@
           if (/^(\(\)=>[\w$]+|function [\w$]*\(\)\{return [\w$]+\})$/.test(t)) dunia.push(v);
           else if (/\.veins\?\?/.test(t)) urat = v;
           else if (/channelList:\[\]/.test(t)) window.__lhBukaCh = v;
+          else if (/\.UseItem,uid:/.test(t) && t.includes('megaphone')) window.__lhPakai = v;
         } else if (v && typeof v === 'object' && v['copper-vein']) jenis = v;
       });
     }
