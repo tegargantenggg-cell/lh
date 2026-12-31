@@ -232,3 +232,73 @@ window.__lhTier = () => {
     return sisa.length ? ' (' + Math.ceil(Math.min(...sisa) / 60000) + ' menit lagi)' : '';
   };
 })();
+
+// Setelah muat ulang: kalau sedang quest/kerja/AUTO, tekan Play Now di server karakter kita.
+// Layar pilih karakter (Enter World) sudah diurus quest.js.
+// Saat nambang: makan Weeping Crystal Candy setiap efeknya (60 menit) habis.
+(() => {
+  if (window.__lhCandy || !window.lhBot.kerja) return;
+  window.__lhCandy = true;
+  const CANDY = 'dish-weeping-crystal-candy';
+  const asliKerja = window.lhBot.kerja, asliQuest = window.lhBot.quest;
+  let kerja = '', quest = '', klik = 0, muat = 0, cek = 0;
+  window.lhBot.kerja = (k) => { kerja = k; asliKerja(k); };
+  window.lhBot.quest = (m) => { quest = m; asliQuest(m); };
+
+  function kabar(t) {
+    const d = document.createElement('div');
+    d.textContent = t;
+    d.style.cssText = 'position:fixed;left:10%;right:10%;top:28%;z-index:2147483647;padding:10px;'
+      + 'border-radius:10px;background:#000d;color:#fff;font:14px sans-serif;text-align:center;pointer-events:none';
+    document.body.appendChild(d);
+    setTimeout(() => d.remove(), 6000);
+  }
+
+  const punya = () => (window.__lhToko.getState().inventory || [])
+    .filter((b) => b.item === CANDY && b.equipped < 0);
+  const banyak = () => punya().reduce((n, b) => n + (b.qty || 1), 0);
+  const baca = () => { try { return Number(localStorage.getItem('lhCandy')) || 0; } catch (e) { return 0; } };
+  const catat = (t) => { try { localStorage.setItem('lhCandy', String(t)); } catch (e) {} };
+  let sampai = baca();
+
+  function makan() {
+    const kini = Date.now();
+    if (kini < sampai || kini < cek) return;
+    // Hanya kalau karakter sudah di dunia dan masih hidup
+    if (!document.querySelector('button[data-tut="auto"]') || document.querySelector('[data-tut="respawn"]')) return;
+    if (!window.__lhToko || !window.__lhPakai) {
+      if (window.__lhMuat && kini - muat > 60000) { muat = kini; window.__lhMuat().catch(() => {}); }
+      return;
+    }
+    // Efeknya masih terpasang (misalnya dimakan manual)
+    if (document.querySelector('.fx-icon img[alt*="Weeping Crystal Candy"]')) return;
+    const tas = punya();
+    cek = kini + 300000;
+    if (!tas.length) return kabar('Weeping Crystal Candy habis');
+    const sebelum = banyak();
+    window.__lhPakai(tas[0].uid);
+    setTimeout(() => {
+      if (banyak() < sebelum) {
+        sampai = Date.now() + 3600000;
+        catat(sampai);
+        kabar('Makan Weeping Crystal Candy, sisa ' + banyak());
+      } else {
+        kabar('Candy gagal dimakan, dicoba lagi 5 menit lagi');
+      }
+    }, 5000);
+  }
+
+  setInterval(() => {
+    let auto = false;
+    try { auto = sessionStorage.getItem('lhAuto') === '1'; } catch (e) {}
+    if (kerja || quest || auto) {
+      const main = document.querySelector('.ss-card.home .ss-act.primary:not(.busy)');
+      if (main && main.offsetParent !== null && Date.now() - klik > 15000) {
+        klik = Date.now();
+        kabar('Play Now di server karakter');
+        main.click();
+      }
+    }
+    if (kerja === 'nambang') { try { makan(); } catch (e) { kabar('error candy: ' + e.message); } }
+  }, 3000);
+})();
