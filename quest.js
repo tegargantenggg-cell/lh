@@ -233,6 +233,8 @@
     if (dunia.length && urat) modul = { dunia, urat, jenis };
   }
 
+  window.__lhMuat = muatModul;
+
   // Cadangan: tombol "ambil" pada gamepad tiruan menambang batu terdekat
   let pad = null, tekanSejak = 0;
   function tekanAmbil(kini) {
