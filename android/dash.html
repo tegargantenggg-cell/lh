@@ -15,6 +15,7 @@
   .v { font-size:20px; font-weight:bold; margin-top:4px; }
   button { background:#232833; color:#eceef2; border:0; border-radius:10px; padding:10px 12px; font-size:14px; }
   button.e, button.on { background:#e8b64c; color:#16120a; font-weight:bold; }
+  input { width:100%; box-sizing:border-box; margin-top:10px; padding:10px; border-radius:10px; border:1px solid #262b35; background:#0b0d12; color:#eceef2; }
   .r { display:flex; align-items:center; gap:8px; margin-top:12px; }
   .r .n { flex:1; min-width:0; }
   .b { display:flex; flex-wrap:wrap; gap:6px; margin-top:10px; }
@@ -33,6 +34,27 @@
     <div class="k"><div class="l">Lama berjalan</div><div class="v" id="lama">-</div></div>
   </div>
   <div id="isi"></div>
+  <div class="k" id="bt" hidden>
+    <b>Bot Discord</b>
+    <div class="l" id="btinfo"></div>
+    <input id="bttoken" type="password" placeholder="Token bot" autocomplete="off">
+    <input id="btch" inputmode="numeric" placeholder="ID channel" autocomplete="off">
+    <input id="btuser" inputmode="numeric" placeholder="ID user Discord-mu" autocomplete="off">
+    <div class="b">
+      <button id="btsimpan" class="e">Simpan</button>
+      <button id="bthapus">Matikan bot</button>
+    </div>
+  </div>
+  <div class="k" id="dc" hidden>
+    <b>Laporan Discord</b>
+    <div class="l" id="dcinfo"></div>
+    <input id="wh" type="password" placeholder="Tempel URL webhook di sini" autocomplete="off">
+    <div class="b">
+      <button id="dcsimpan" class="e">Simpan</button>
+      <button id="dckirim">Kirim sekarang</button>
+      <button id="dcjeda"></button>
+    </div>
+  </div>
 </div>
 <nav>
   <button data-t="akun" class="on">Akun</button>
@@ -116,7 +138,87 @@
     const h = tab === 'akun' ? kartuAkun() : tab === 'karakter' ? kartuKarakter()
       : '<div class="k">' + (catatan.map(aman).join('<br>') || 'Belum ada catatan.') + '</div>';
     if (h !== gambarLama) { $('isi').innerHTML = h; gambarLama = h; }
+    gambarDiscord();
   }
+
+  // Laporan ke Discord: hanya di versi PC (aplikasinya menyimpan "wh")
+  let kirimTerakhir = 0, pesanDc = '';
+  const urlSah = (u) => /^https:\/\/(ptb\.|canary\.)?discord(app)?\.com\/api\/webhooks\/\d+\/[\w-]+$/.test(u);
+
+  let salahBot = '';
+  function gambarDiscord() {
+    $('bt').hidden = data.bot === undefined || tab !== 'akun';
+    $('btinfo').textContent = salahBot || data.bot || '';
+    $('dc').hidden = data.wh === undefined || tab !== 'akun';
+    $('dcjeda').textContent = 'Tiap ' + data.wm + ' menit';
+    $('dcinfo').textContent = pesanDc || (data.wh ? 'Webhook terpasang' : 'Webhook belum dipasang');
+  }
+
+  function laporan(a) {
+    const i = a.info;
+    let t = '**' + nama(a) + '**';
+    if (!i) return t + '\nData belum terbaca';
+    t += ' · Lv.' + angka(i.level) + ' · Gold ' + angka(i.gold);
+    if (i.status) t += '\n' + i.status;
+    t += '\n' + (i.tas ? i.tas.map((b) => b[0] + ' ×' + b[1]).join('\n') || 'Tas kosong' : 'Tas belum terbaca');
+    // Batas satu pesan Discord 2000 karakter
+    return t.length > 1900 ? t.slice(0, 1900) + '\n…' : t;
+  }
+
+  async function kirim() {
+    const buka = data.akun.filter((a) => a.buka);
+    if (!data.wh || !buka.length) { pesanDc = 'Pasang webhook dan buka akun dulu'; return gambarDiscord(); }
+    kirimTerakhir = Date.now();
+    try {
+      for (const a of buka) {
+        const isi = new FormData();
+        isi.append('payload_json', JSON.stringify({ content: laporan(a), allowed_mentions: { parse: [] } }));
+        await fetch(data.wh, { method: 'POST', mode: 'no-cors', body: isi });
+        await new Promise((r) => setTimeout(r, 1500));
+      }
+      pesanDc = 'Terkirim ' + new Date().toLocaleTimeString('id-ID') + ' (cek channel Discord)';
+    } catch (e) {
+      pesanDc = 'Gagal kirim: cek internet';
+    }
+    gambarDiscord();
+  }
+
+  $('dcsimpan').onclick = (e) => {
+    e.stopPropagation();
+    const u = $('wh').value.trim();
+    if (u && !urlSah(u)) { pesanDc = 'URL webhook tidak valid'; return gambarDiscord(); }
+    App.aksi('wh:' + u, 0);
+    $('wh').value = '';
+    pesanDc = u ? 'Webhook disimpan' : 'Webhook dihapus';
+    kirimTerakhir = 0;
+    gambarDiscord();
+  };
+  $('btsimpan').onclick = (e) => {
+    e.stopPropagation();
+    const t = $('bttoken').value.trim(), c = $('btch').value.trim(), u = $('btuser').value.trim();
+    if (!/^[\w.-]{50,}$/.test(t) || !/^\d{15,21}$/.test(c) || !/^\d{15,21}$/.test(u)) {
+      salahBot = 'Isi belum benar: cek token, ID channel, dan ID user';
+      return gambarDiscord();
+    }
+    App.aksi('bot:' + t + ' ' + c + ' ' + u, 0);
+    $('bttoken').value = $('btch').value = $('btuser').value = '';
+    salahBot = '';
+    setTimeout(segarkan, 300);
+  };
+  $('bthapus').onclick = (e) => {
+    e.stopPropagation();
+    App.aksi('bot:', 0);
+    salahBot = '';
+    setTimeout(segarkan, 300);
+  };
+  $('dckirim').onclick = (e) => { e.stopPropagation(); kirim(); };
+  $('dcjeda').onclick = (e) => { e.stopPropagation(); App.aksi('wm', 0); setTimeout(segarkan, 300); };
+
+  // Laporan berkala, menunggu sampai tas sudah terbaca
+  setInterval(() => {
+    if (!data.wh || Date.now() - kirimTerakhir < data.wm * 60000) return;
+    if (data.akun.some((a) => a.buka && a.info && a.info.tas)) kirim();
+  }, 5000);
 
   function segarkan() {
     data = JSON.parse(App.data());
