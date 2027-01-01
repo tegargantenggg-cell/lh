@@ -303,7 +303,6 @@ window.__lhTier = () => {
   }, 3000);
 })();
 
-// Nambang tetap diutamakan. Monster baru dilawan kalau serangannya membuat ore tidak bisa diambil.
 (() => {
   if (window.__lhLawan) return;
   const penyerang = new Map(); // id monster -> kapan terakhir memukul kita
@@ -384,4 +383,97 @@ window.__lhTier = () => {
     }
     return (m.info && m.info.name) || 'monster';
   };
+})();
+
+// Kirim ore ke akun utama lewat mail game. Satu surat maksimal 3 tumpuk, ongkos 10 gold.
+(() => {
+if (window.__lhKenal) return;
+window.__lhKenal = (v, t) => {
+if (t.includes('.UseItem,uid:') && t.includes('megaphone')) window.__lhPakai = v;
+else if (t.includes('.Send,0,JSON.stringify(')) window.__lhKirim = v;
+};
+const ORE = ['copper-ore', 'iron-ore', 'silver-ore', 'gold-ore', 'amber', 'lantern-quartz'];
+let cfg = { ke: '', auto: false, min: 100 }, sibuk = false, tunda = 0, status;
+try { Object.assign(cfg, JSON.parse(localStorage.getItem('lhMail') || '{}')); } catch (e) {}
+
+const dunia = () => !!document.querySelector('button[data-tut="auto"]');
+const ore = () => (window.__lhToko.getState().inventory || []).filter(
+(b) => ORE.includes(b.item) && b.equipped < 0 && !(b.props && b.props.bound));
+const total = (d) => d.reduce((n, b) => n + (b.qty || 1), 0);
+const lapor = (t) => { if (status) status.textContent = t; };
+const tidur = (ms) => new Promise((r) => setTimeout(r, ms));
+const siap = async () => {
+if (!window.__lhToko || !window.__lhKirim) await window.__lhMuat();
+return !!(window.__lhToko && window.__lhKirim);
+};
+
+async function kirim(minimal) {
+if (sibuk || !cfg.ke || !dunia()) return;
+sibuk = true;
+try {
+if (!(await siap())) { lapor('Data game belum terbaca'); return; }
+let daftar = ore();
+if (total(daftar) < minimal) return;
+if (!daftar.length) { lapor('Tidak ada ore di tas'); return; }
+let terkirim = 0;
+while (daftar.length) {
+const isi = daftar.slice(0, 3).map((b) => ({ uid: b.uid, qty: b.qty || 1 }));
+const sebelum = total(ore());
+window.__lhKirim({ to: cfg.ke, subject: 'Ore', body: '', items: isi, gold: 0 });
+await tidur(6000);
+const hilang = sebelum - total(ore());
+if (hilang <= 0) {
+tunda = Date.now() + 600000;
+lapor('Gagal: cek nama, gold, dan mail (Lv.20)');
+return;
+}
+terkirim += hilang;
+daftar = ore();
+}
+lapor(terkirim + ' ore terkirim ke ' + cfg.ke);
+} catch (e) {
+lapor('Error mail: ' + e.message);
+} finally {
+sibuk = false;
+}
+}
+
+function pasang() {
+const tombol = document.createElement('button'), panel = document.createElement('div');
+tombol.textContent = '✉ Ore';
+tombol.style.cssText = 'position:fixed;left:4px;top:45%;z-index:2147483646;padding:6px 8px;'
++ 'border:0;border-radius:8px;background:#000b;color:#fff;font:12px sans-serif;display:none';
+panel.style.cssText = 'position:fixed;left:10%;right:10%;top:18%;max-width:360px;margin:auto;z-index:2147483646;'
++ 'padding:12px;border-radius:12px;background:#15181f;color:#fff;font:13px sans-serif;display:none';
+panel.innerHTML = '<b>Kirim ore lewat mail</b><br>Nama karakter penerima<br><input data-a="ke" style="width:95%"><br>'
++ '<label><input data-a="auto" type="checkbox"> Kirim otomatis kalau ore mencapai</label> '
++ '<input data-a="min" type="number" min="1" style="width:60px"><br><br>'
++ '<button data-a="simpan">Simpan</button> <button data-a="kirim">Kirim sekarang</button> '
++ '<button data-a="tutup">Tutup</button><p data-a="status"></p>';
+const el = (a) => panel.querySelector('[data-a="' + a + '"]');
+status = el('status');
+['keydown', 'keyup', 'keypress'].forEach((j) => panel.addEventListener(j, (e) => e.stopPropagation()));
+const simpan = () => {
+cfg = { ke: el('ke').value.trim(), auto: el('auto').checked, min: Math.max(1, Number(el('min').value) || 100) };
+try { localStorage.setItem('lhMail', JSON.stringify(cfg)); } catch (e) {}
+tunda = 0;
+};
+let yakin = 0;
+tombol.onclick = () => {
+el('ke').value = cfg.ke; el('auto').checked = cfg.auto; el('min').value = cfg.min;
+lapor(''); panel.style.display = 'block';
+};
+el('tutup').onclick = () => { panel.style.display = 'none'; };
+el('simpan').onclick = () => { simpan(); lapor('Disimpan'); };
+el('kirim').onclick = () => {
+simpan();
+if (!cfg.ke) return lapor('Isi nama penerima dulu');
+if (Date.now() - yakin > 5000) { yakin = Date.now(); return lapor('Tekan sekali lagi untuk kirim ke ' + cfg.ke); }
+yakin = 0; tunda = 0; lapor('Mengirim…'); kirim(0);
+};
+document.body.append(tombol, panel);
+setInterval(() => { tombol.style.display = dunia() ? 'block' : 'none'; }, 2000);
+setInterval(() => { if (cfg.auto && Date.now() > tunda) kirim(cfg.min); }, 30000);
+}
+if (document.body) pasang(); else addEventListener('DOMContentLoaded', pasang);
 })();
