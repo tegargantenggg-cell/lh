@@ -302,3 +302,59 @@ window.__lhTier = () => {
     if (kerja === 'nambang') { try { makan(); } catch (e) { kabar('error candy: ' + e.message); } }
   }, 3000);
 })();
+
+// Nambang diserang monster: lawan dulu penyerangnya, baru nambang lagi.
+(() => {
+  if (window.__lhLawan) return;
+  const penyerang = new Map(); // id monster -> kapan terakhir memukul kita
+  let lawan = null;
+
+  function pasang(dunia) {
+    if (dunia.__lhPukul || typeof dunia.onHit !== 'function') return;
+    dunia.__lhPukul = true;
+    const asli = dunia.onHit;
+    dunia.onHit = function (dari, kena, ...lain) {
+      const m = this.views.get(dari);
+      if (kena === this.selfId && m && m.kind === 2) penyerang.set(dari, Date.now());
+      return asli.call(this, dari, kena, ...lain);
+    };
+  }
+
+  // Monster yang masih ada dan belum mati (state 4 = mati)
+  const hidup = (dunia, id) => {
+    const m = dunia.views.get(id);
+    return m && m.state !== 4 && m.hpPct !== 0 ? m : null;
+  };
+
+  // Mengembalikan nama monster selama sedang melawan, selain itu null
+  window.__lhLawan = (dunia, saya) => {
+    pasang(dunia);
+    const kini = Date.now();
+    let m = lawan && hidup(dunia, lawan.id);
+    // Lepas kalau mati, kabur, atau 60 detik tidak bisa dilukai
+    if (!m || kini - lawan.kena > 60000) {
+      if (lawan) penyerang.delete(lawan.id);
+      lawan = null;
+      let dekat = Infinity;
+      penyerang.forEach((kapan, id) => {
+        const x = hidup(dunia, id);
+        if (!x || kini - kapan > 8000) { penyerang.delete(id); return; }
+        const j = Math.hypot(x.pos.x - saya.pos.x, x.pos.y - saya.pos.y);
+        if (j < dekat) { dekat = j; m = x; lawan = { id, hp: x.hpPct, kena: kini, serang: 0, maju: 0 }; }
+      });
+      if (!lawan) return null;
+    }
+    if (m.hpPct < lawan.hp) { lawan.hp = m.hpPct; lawan.kena = kini; }
+    const jauh = Math.hypot(m.pos.x - saya.pos.x, m.pos.y - saya.pos.y);
+    // Tidak ada kemajuan dan masih jauh (misalnya penyerang jarak jauh): dekati dulu
+    if (jauh > 90 && kini - lawan.kena > 4000 && kini - lawan.maju > 5000) {
+      lawan.maju = kini;
+      dunia.walkToPoint(m.pos.x + 30, m.pos.y);
+    } else if (kini - lawan.maju > 2000 && (dunia.targetId !== lawan.id || kini - lawan.serang > 3000)) {
+      lawan.serang = kini;
+      dunia.attack(lawan.id);
+    }
+    return (m.info && m.info.name) || 'monster';
+  };
+})();
+
