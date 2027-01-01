@@ -303,11 +303,37 @@ window.__lhTier = () => {
   }, 3000);
 })();
 
-// Nambang diserang monster: lawan dulu penyerangnya, baru nambang lagi.
+// Nambang tetap diutamakan. Monster baru dilawan kalau serangannya membuat ore tidak bisa diambil.
 (() => {
   if (window.__lhLawan) return;
   const penyerang = new Map(); // id monster -> kapan terakhir memukul kita
   let lawan = null;
+  let pukulan = 0;      // kapan terakhir kita dipukul
+  let diam = null;      // sejak kapan berdiri tanpa bisa menambang
+  let terputus = 0;     // berapa kali menambang terputus karena dipukul
+  let menambang = false, selesaiLawan = 0;
+
+  setInterval(() => {
+    const kini = Date.now();
+    const ada = !!document.querySelector('.lm-strike, .lm-pips');
+    // Menambang berhenti tepat setelah dipukul
+    if (menambang && !ada && kini - pukulan < 1500) terputus++;
+    menambang = ada;
+    if (ada) diam = null;
+  }, 300);
+
+  // true kalau serangan sudah benar-benar menghalangi nambang
+  function terhalang(saya, kini) {
+    if (kini - pukulan > 4000) { diam = null; terputus = 0; return false; }
+    if (!diam || Math.hypot(saya.pos.x - diam.x, saya.pos.y - diam.y) > 25) {
+      // Sudah berpindah: anggap masih bisa jalan ke ore
+      if (diam) terputus = 0;
+      diam = { x: saya.pos.x, y: saya.pos.y, sejak: kini };
+    }
+    const batas = kini - selesaiLawan < 15000 ? 2500 : 7000;
+    return terputus >= 3 || kini - diam.sejak > batas;
+  }
+
 
   function pasang(dunia) {
     if (dunia.__lhPukul || typeof dunia.onHit !== 'function') return;
@@ -315,7 +341,7 @@ window.__lhTier = () => {
     const asli = dunia.onHit;
     dunia.onHit = function (dari, kena, ...lain) {
       const m = this.views.get(dari);
-      if (kena === this.selfId && m && m.kind === 2) penyerang.set(dari, Date.now());
+      if (kena === this.selfId && m && m.kind === 2) { pukulan = Date.now(); penyerang.set(dari, pukulan); }
       return asli.call(this, dari, kena, ...lain);
     };
   }
@@ -333,8 +359,10 @@ window.__lhTier = () => {
     let m = lawan && hidup(dunia, lawan.id);
     // Lepas kalau mati, kabur, atau 60 detik tidak bisa dilukai
     if (!m || kini - lawan.kena > 60000) {
-      if (lawan) penyerang.delete(lawan.id);
+      if (lawan) { penyerang.delete(lawan.id); selesaiLawan = kini; diam = null; terputus = 0; }
       lawan = null;
+      m = null;
+      if (!terhalang(saya, kini)) return null;
       let dekat = Infinity;
       penyerang.forEach((kapan, id) => {
         const x = hidup(dunia, id);
@@ -357,4 +385,3 @@ window.__lhTier = () => {
     return (m.info && m.info.name) || 'monster';
   };
 })();
-
