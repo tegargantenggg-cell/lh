@@ -289,6 +289,8 @@
     const saya = dunia && dunia.views.get(dunia.selfId);
     if (!saya) { lapor('nambang: menunggu masuk dunia'); return; }
     if (satu('[data-tut="respawn"]')) return;
+    const musuh = window.__lhLawan && window.__lhLawan(dunia, saya);
+    if (musuh) { tujuan = null; lapor('nambang: melawan ' + musuh); return; }
     const peta = dunia.map;
     const daftar = peta ? modul.urat(peta) : [];
     const jenisDi = (p) => {
